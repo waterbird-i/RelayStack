@@ -39,7 +39,9 @@ python3 <relaystack-plugin>/skills/rs-handoff/scripts/manage_work_state.py \
 4. Record `finished_by` and `finished_at` in the live state.
 5. Leave the next step for handoff or knowledge sediment only if stable facts
    changed.
-6. Communicate the closed state path, final next action, and unresolved durable
+6. When automatic execution was used, treat persisted `execution_result` as
+   the validation record; a failed execution must remain active for retry.
+7. Communicate the closed state path, final next action, and unresolved durable
    facts in the form most useful for completion. Do not use a fixed response
    template; route remaining durable facts to their explicit owner skill
    instead of promoting them from handoff.

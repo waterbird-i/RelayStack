@@ -655,6 +655,7 @@ def quality_report(
             "missing_required": missing_next,
             "missing_optional": optional_next_missing,
         },
+        "execution_contract": args.execution_contract or {},
         "agent_record_schema": {
             "schema": str(AGENT_RECORD_SCHEMA_PATH),
             "records": len(records),
@@ -921,6 +922,12 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--needs-confirmation", default=MISSING)
     p.add_argument("--validation", default=NOT_PROVIDED)
     p.add_argument("--done-when", default=NOT_PROVIDED)
+    p.add_argument(
+        "--execution-contract",
+        type=json.loads,
+        default={},
+        help='机器执行契约 JSON，例如 {"actions":["..."],"validation":["..."]}',
+    )
     p.add_argument("--next-input", action="append", default=[])
     p.add_argument("--next-file", action="append", default=[])
     p.add_argument("--completed", action="append", default=[])

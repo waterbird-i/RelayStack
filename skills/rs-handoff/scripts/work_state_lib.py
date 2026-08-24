@@ -12,6 +12,7 @@ MISSING = "未发现"
 STATE_HEADING = "0. 机器可读状态"
 STATE_SCHEMA_VERSION = 1
 DEFAULT_STATE_PATH = Path("project/handoffs/current-work-state.md")
+EXECUTION_CONTRACT_VERSION = 1
 
 PHASE_SKILL_MAP: dict[str, str] = {
     "report": "rs-issue-report",
@@ -70,6 +71,43 @@ def normalize_manifest(value: object) -> tuple[dict[str, list[str]], list[str]]:
     if extra_keys:
         warnings.append(f"context_manifest 包含未识别字段：{', '.join(extra_keys)}")
     return manifest, warnings
+
+
+def normalize_execution_contract(value: object) -> tuple[dict[str, object], list[str]]:
+    """Normalize the optional machine-executable action contract."""
+    contract: dict[str, object] = {
+        "version": EXECUTION_CONTRACT_VERSION,
+        "actions": [],
+        "validation": [],
+        "rollback": [],
+        "retry": 0,
+    }
+    if value in (None, ""):
+        return contract, []
+    if not isinstance(value, dict):
+        return contract, ["execution_contract 应为对象"]
+    warnings: list[str] = []
+    try:
+        retry = int(value.get("retry", 0) or 0)
+    except (TypeError, ValueError):
+        retry = 0
+        warnings.append("execution_contract.retry 必须是非负整数")
+    contract["retry"] = max(0, min(retry, 10))
+    for bucket in ("actions", "validation", "rollback"):
+        raw = value.get(bucket, [])
+        if isinstance(raw, str):
+            raw = [raw]
+        if not isinstance(raw, list):
+            warnings.append(f"execution_contract.{bucket} 必须是命令数组")
+            continue
+        commands = [str(item).strip() for item in raw if str(item).strip()]
+        contract[bucket] = commands
+    version = value.get("version", EXECUTION_CONTRACT_VERSION)
+    try:
+        contract["version"] = int(version)
+    except (TypeError, ValueError):
+        warnings.append("execution_contract.version 无效，已使用当前版本")
+    return contract, warnings
 
 
 def parse_json_block(text: str, heading: str) -> tuple[dict[str, object], list[str]]:
@@ -141,10 +179,13 @@ def load_current_work_state(root: Path, path: Path | None = None) -> CurrentWork
         data["id"] = data["work_id"]
     linked_docs = normalize_list(data.get("linked_docs") or data.get("backlinks"))
     manifest, manifest_warnings = normalize_manifest(data.get("context_manifest"))
+    execution_contract, contract_warnings = normalize_execution_contract(data.get("execution_contract"))
     data["linked_docs"] = linked_docs
     data["backlinks"] = linked_docs
     data["context_manifest"] = manifest
     warnings.extend(manifest_warnings)
+    warnings.extend(contract_warnings)
+    data["execution_contract"] = execution_contract
     if not text_value(data, "next_skill", "").strip():
         data["next_skill"] = recommended_skill(data.get("next_action"), data.get("stage"))
     if text_value(data, "status", "").strip().lower() == "finished":
@@ -167,7 +208,8 @@ def summarize_current_work_state(
     data = state.data
     linked_docs = normalize_list(data.get("linked_docs") or data.get("backlinks"))
     context_manifest, manifest_warnings = normalize_manifest(data.get("context_manifest"))
-    warnings = [*state.warnings, *manifest_warnings]
+    execution_contract, contract_warnings = normalize_execution_contract(data.get("execution_contract"))
+    warnings = [*state.warnings, *manifest_warnings, *contract_warnings]
     stored_fingerprint = text_value(data, "evidence_fingerprint")
     current = current_fingerprint or MISSING
     fresh = False
@@ -225,6 +267,7 @@ def summarize_current_work_state(
         "backlinks": linked_docs,
         "context_manifest": context_manifest,
         "context_manifest_present": any(context_manifest[bucket] for bucket in ("docs", "code", "evidence")),
+        "execution_contract": execution_contract,
         "notes": normalize_list(data.get("notes")),
         "warnings": warnings,
     }

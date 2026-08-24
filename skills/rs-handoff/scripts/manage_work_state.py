@@ -16,6 +16,7 @@ from work_state_lib import (
     canonical_phase,
     load_current_work_state,
     normalize_list,
+    normalize_execution_contract,
     recommended_phase,
     recommended_skill,
     text_value,
@@ -93,6 +94,7 @@ def merge_state(
     claimed_by: str | None,
     next_action: str | None,
     note: list[str],
+    execution_contract: dict[str, object] | None = None,
 ) -> dict[str, object]:
     snapshot_state = parse_snapshot_state(quality)
     manual_fields = quality.get("manual_fields", {})
@@ -119,6 +121,12 @@ def merge_state(
         "code": normalize_list(context_manifest.get("code")),
         "evidence": normalize_list(context_manifest.get("evidence")),
     }
+    contract, contract_warnings = normalize_execution_contract(
+        execution_contract
+        or snapshot_state.get("execution_contract")
+        or quality.get("execution_contract")
+        or existing_state.get("execution_contract")
+    )
     actor = claimed_by or source_owner
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     snapshot_fingerprint = (
@@ -172,8 +180,11 @@ def merge_state(
         "context_manifest_present": any(context_manifest[bucket] for bucket in ("docs", "code", "evidence")),
         "notes": note,
         "warnings": normalize_list(existing_state.get("warnings")) + normalize_list(snapshot_state.get("warnings")),
+        "execution_contract": contract,
+        "execution_result": existing_state.get("execution_result", {}),
         "validation": manual_fields.get("validation") or existing_state.get("validation") or MISSING,
     }
+    summary["warnings"] = normalize_list(summary["warnings"]) + contract_warnings
     return summary
 
 
@@ -213,6 +224,18 @@ def build_parser() -> argparse.ArgumentParser:
     finish_parser.add_argument("--claimed-by")
     finish_parser.add_argument("--next-action")
     finish_parser.add_argument("--note", action="append", default=[])
+
+    execute_parser = subparsers.add_parser("execute", help="execute and verify the active operation contract")
+    execute_parser.add_argument("snapshot", type=Path)
+    execute_parser.add_argument("--owner")
+    execute_parser.add_argument("--claimed-by")
+    execute_parser.add_argument("--next-action")
+    execute_parser.add_argument("--note", action="append", default=[])
+    execute_parser.add_argument(
+        "--execution-contract",
+        type=json.loads,
+        help='JSON contract override, e.g. {"actions":["..."],"validation":["..."]}',
+    )
 
     parser.set_defaults(command="continue")
     return parser
@@ -268,6 +291,104 @@ def command_finish(root: Path, args: argparse.Namespace) -> dict[str, object]:
         "state": summary,
         "freshness": freshness,
     }
+
+
+def _contract_command(root: Path, command: str, timeout: int = 300) -> dict[str, object]:
+    """Run one explicit contract command inside the repository root."""
+    result = subprocess.run(
+        command,
+        cwd=root,
+        shell=True,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=timeout,
+        executable="/bin/sh",
+    )
+    return {
+        "command": command,
+        "returncode": result.returncode,
+        "output": result.stdout[-4000:],
+        "ok": result.returncode == 0,
+    }
+
+
+def command_execute(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    """Execute, validate, and persist one machine-readable work contract."""
+    freshness, quality, existing = prepare_transition(root, args, "continue")
+    contract, contract_warnings = normalize_execution_contract(
+        args.execution_contract
+        or parse_snapshot_state(quality).get("execution_contract")
+        or quality.get("execution_contract")
+        or existing.get("execution_contract")
+    )
+    actions = normalize_list(contract.get("actions"))
+    validations = normalize_list(contract.get("validation"))
+    rollback = normalize_list(contract.get("rollback"))
+    if not actions:
+        raise SystemExit("execution_contract.actions 不能为空")
+
+    claimed = merge_state(
+        root, args.snapshot, quality, existing, freshness, "continue",
+        args.owner, args.claimed_by, None, normalize_list(args.note), contract,
+    )
+    claimed["status"] = "executing"
+    claimed["lifecycle_state"] = "active"
+    claimed["active"] = True
+    state_path = Path(args.state) if Path(args.state).is_absolute() else root / Path(args.state)
+    write_current_work_state(state_path, claimed)
+
+    attempts: list[dict[str, object]] = []
+    max_attempts = int(contract.get("retry", 0) or 0) + 1
+    success = False
+    for attempt in range(1, max_attempts + 1):
+        action_results = []
+        validation_results = []
+        try:
+            action_results = [_contract_command(root, command) for command in actions]
+            if all(bool(item["ok"]) for item in action_results):
+                validation_results = [_contract_command(root, command) for command in validations]
+            success = all(bool(item["ok"]) for item in action_results + validation_results)
+        except subprocess.TimeoutExpired as exc:
+            action_results.append({"command": str(exc.cmd), "ok": False, "returncode": None, "output": "timeout"})
+            success = False
+        attempts.append({"attempt": attempt, "actions": action_results, "validation": validation_results, "ok": success})
+        if success:
+            break
+
+    rollback_results = []
+    if not success:
+        rollback_results = [_contract_command(root, command) for command in rollback]
+
+    evidence = collect_evidence(root)
+    current_fingerprint = evidence_fingerprint(evidence)
+    result = {
+        "status": "succeeded" if success else "failed",
+        "attempts": attempts,
+        "rollback": rollback_results,
+        "warnings": contract_warnings,
+        "completed_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    claimed["execution_result"] = result
+    claimed["updated_at"] = result["completed_at"]
+    claimed["current_fingerprint"] = current_fingerprint
+    claimed["evidence_fingerprint"] = current_fingerprint
+    claimed["status"] = "finished" if success else "failed"
+    claimed["lifecycle_state"] = "finished" if success else "active"
+    claimed["active"] = not success
+    claimed["is_finished"] = success
+    if success:
+        claimed["finished_by"] = args.claimed_by or args.owner or claimed.get("owner", "current agent")
+        claimed["finished_at"] = result["completed_at"]
+        claimed["closed_by"] = claimed["finished_by"]
+        claimed["closed_at"] = result["completed_at"]
+        claimed["next_action"] = args.next_action or "sediment"
+        claimed["next_phase"] = recommended_phase(claimed["next_action"], claimed.get("stage"))
+        claimed["next_skill"] = recommended_skill(claimed["next_action"], claimed.get("stage"))
+    else:
+        claimed["notes"] = normalize_list(claimed.get("notes")) + ["自动执行失败，可修订 execution_contract 后重试"]
+    write_current_work_state(state_path, claimed)
+    return {"action": "execute", "success": success, "state": claimed, "execution": result}
 
 
 def self_test() -> None:
@@ -527,6 +648,8 @@ def main() -> int:
     root = git_root(Path.cwd())
     if args.command == "finish":
         result = command_finish(root, args)
+    elif args.command == "execute":
+        result = command_execute(root, args)
     else:
         result = command_continue(root, args)
     print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))

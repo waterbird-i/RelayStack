@@ -43,7 +43,21 @@ python3 <relaystack-plugin>/skills/rs-handoff/scripts/manage_work_state.py \
 7. Route to the single `next_skill` from the updated state. The expected
    continuation phases are `design`, `implement`, `accept`, `handoff`, or
    `sediment`.
-8. Only after the active state is successfully claimed, communicate the updated
+8. When the snapshot carries an `execution_contract`, run the complete
+   action/validation/rollback loop after claiming:
+
+```bash
+python3 <relaystack-plugin>/skills/rs-handoff/scripts/manage_work_state.py \
+  --state project/handoffs/current-work-state.md \
+  execute <snapshot.md> \
+  --claimed-by "<agent-or-person>"
+```
+
+   The command returns structured JSON and writes `execution_result` back to
+   the live state. Success closes the state and routes its `next_action`;
+   failure records attempts and rollback output while leaving it active for
+   retry. Commands run with the repository root as their working directory.
+9. Only after the active state is successfully claimed, communicate the updated
    state path, chosen next skill, and any missing fact in the form most useful
    for continuation. Do not use a fixed response template.
 
