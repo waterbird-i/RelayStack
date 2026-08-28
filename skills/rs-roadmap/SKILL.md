@@ -1,8 +1,9 @@
 ---
 name: rs-roadmap
-description: Plan RelayStack work that is too large for one feature, keeping roadmap prose personal and docs/backlog team-facing.
-version: "0.1.3"
-updated: 2026-07-28
+description: Plan RelayStack work that is too large for one feature, keeping roadmap prose personal and docs/backlog team-facing. Use when a goal needs multiple independently deliverable slices or explicit dependency ordering.
+metadata:
+  version: "0.2.0"
+  updated: 2026-08-28
 ---
 
 # RS Roadmap
@@ -33,14 +34,62 @@ file stem as `id`, and use `backlinks` for related backlog, requirements,
 design, architecture, feature, issue, or handoff records. Do not rename
 historical records merely to backfill the header.
 
-## Inputs
+## When to Use（触发条件 / 适用场景）
+
+| Scenario | Trigger | Behavior |
+|---|---|---|
+| Multi-slice goal | The goal needs several independently deliverable feature slices | Split it, order by dependency, and write the one personal roadmap body. |
+| Dependency ordering | Slices only become useful in a specific order | Define the minimum cross-feature contracts and the earliest useful value. |
+| Team-visible priority | The decomposition creates or changes priority, owner, status, or next step | Update `docs/backlog/` with a concise entry linking stable facts. |
+| First slice handoff | A slice is ready to start | Hand it to `rs-feat-design`, or `rs-feat-ff` when it independently passes the fast-path gate. |
+
+### Do Not Use When（不适用场景）
+
+| Scenario | Route |
+|---|---|
+| The work fits one coherent feature | `rs-feat` |
+| One coherent behavior merely touches several modules | `rs-feat-design` |
+| The slice is tiny and clear enough for direct implementation | `rs-feat-ff` |
+| The repository has not adopted attractor docs | `rs-onboard` |
+
+## Inputs（参数说明）
 
 - the resolved personal root
 - `docs/context/`
 - only related requirements, architecture, or backlog entries needed to
   understand durable constraints and team-visible priority
 
-## Workflow
+## Workflow（工作流程）
+
+```text
+┌──────────────────────────────┐
+│ 1. Clarify goal / users /    │
+│    boundary / success signal │
+└──────────────┬───────────────┘
+               ▼
+┌──────────────────────────────┐  fits one feature
+│ 2. Cross-feature contracts   ├───────────────────────► rs-feat
+└──────────────┬───────────────┘
+               ▼
+┌──────────────────────────────┐
+│ 3-4. Split into slices,      │
+│      order by dependency     │
+└──────────────┬───────────────┘
+               ▼
+┌──────────────────────────────┐
+│ 5. Write one roadmap body    │  project/roadmaps/{slug}.md
+└──────────────┬───────────────┘
+               ▼
+┌──────────────────────────────┐  priority or status changed
+│ 6. Backlog impact?           ├───────────────────────► docs/backlog/
+└──────────────┬───────────────┘
+               ▼
+┌──────────────────────────────┐  fast-path gate passes
+│ 7. Hand off the first slice  ├───────────────────────► rs-feat-ff
+└──────────────┬───────────────┘
+               ▼
+        rs-feat-design
+```
 
 1. Clarify the goal, users, boundaries, and success signal.
 2. Define stable cross-feature contracts only where necessary.
@@ -59,6 +108,36 @@ historical records merely to backfill the header.
 Communicate the roadmap path, first useful slice, dependencies, and any backlog
 impact in the form most useful for the work. Do not use a fixed response
 template.
+
+## Usage Example（使用示例）
+
+Input:
+
+> We want offline export: the user picks a date range, we build the file in the
+> background, and they download it later. This feels bigger than one feature.
+
+Output:
+
+> Multi-slice goal confirmed. Roadmap body written to
+> `project/roadmaps/offline-export.md` with one shared contract (the export job
+> record and its status values) and three slices ordered by earliest useful
+> value: (1) synchronous export of a single date range, (2) background job with
+> status polling, (3) retention and cleanup. Slice 1 carries a state and
+> permission decision, so it goes to `rs-feat-design` rather than `rs-feat-ff`.
+> `docs/backlog/` gets one entry with priority, status, and next step linked to
+> the export requirement. No requirements or architecture docs were written from
+> this pass.
+
+## Error Handling（错误处理）
+
+| Error class | Trigger | Handling |
+|---|---|---|
+| Missing adoption contract | `docs/context/` or its adoption contract is missing | Stop and route to `rs-onboard` before writing any roadmap body. |
+| Unresolvable personal root | The personal root cannot be resolved, or `/project/` is not ignored by Git | Report that and write nothing; never fall back to a team project directory. |
+| Roadmap write failure | `<personal-root>/project/roadmaps/` cannot be written | Return the decomposition in the response and report that nothing was persisted. |
+| Wrong skill | The goal turns out to fit one feature slice | Stop and route to `rs-feat` instead of leaving a half-written roadmap record behind. |
+| Unknown constraint | A cross-feature contract, dependency, or success signal is genuinely unknown | Name the missing fact and ask; do not invent slices around it. |
+| Duplicate roadmap | A roadmap record already covers the same decomposition | Update that one record instead of creating a second roadmap, checklist, or feature record. |
 
 ## Guardrails
 

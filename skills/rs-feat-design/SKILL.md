@@ -1,8 +1,9 @@
 ---
 name: rs-feat-design
 description: Create one approved team-owned feature design under docs/design/ when the approval gate requires it.
-version: "0.1.3"
-updated: 2026-07-28
+metadata:
+  version: "0.2.0"
+  updated: 2026-08-28
 ---
 
 # RS Feat Design
@@ -34,7 +35,25 @@ naming convention within `docs/design/`. Personal feature records under
 contain working evidence, but must not be the authoritative design or the sole
 implementation input.
 
-## Inputs
+## When to Use（触发条件 / 适用场景）
+
+| Scenario | Trigger | Behavior |
+|---|---|---|
+| Design gate passes | Goal, success condition, one-feature boundary, and non-goals are clear enough to approve behavior and contracts | Draft or update the one team design at `docs/design/{slug}.md`. |
+| Contract decision | The feature changes an API, permission, data, or cross-module contract | Design the contract explicitly instead of leaving it inside implementation notes. |
+| New terminology | The feature introduces terminology the team docs do not define yet | Settle the terminology in the design and link the owning requirement. |
+| Existing design conflict | A design for the same slug already exists with different content | Update that one design in place; never fork a second design file. |
+
+### Do Not Use When（不适用场景）
+
+| Scenario | Route |
+|---|---|
+| Goal, boundary, or non-goals are still unclear | `rs-brainstorm` |
+| Tiny, clear, low-risk work with no new terminology or contract change | `rs-feat-ff` |
+| Multiple independently deliverable slices or dependency ordering are visible | `rs-roadmap` |
+| A reusable user-observable capability contract is missing | `rs-req` |
+
+## Inputs（参数说明）
 
 Read only directly related source material:
 
@@ -48,7 +67,35 @@ Read only directly related source material:
 
 Do not read unrelated owner directories merely because they exist.
 
-## Workflow
+## Workflow（工作流程）
+
+```text
+┌────────────────────────┐   unclear   ┌───────────────┐
+│ 1. Confirm scope /     ├────────────►│ rs-brainstorm │
+│    non-goals           │             └───────────────┘
+└───────────┬────────────┘
+            │  many slices ─────────────────► rs-roadmap
+            │  capability contract missing ─► rs-req
+            ▼
+┌────────────────────────┐
+│ 2. Link requirements / │  link owners, never copy them
+│    architecture        │
+└───────────┬────────────┘
+            ▼
+┌────────────────────────┐
+│ 3. Draft one design at │
+│    docs/design/{slug}  │
+└───────────┬────────────┘
+            ▼
+┌────────────────────────┐  not approved
+│ 4. Approval gate       ├───────────────► stay in design; do not implement
+└───────────┬────────────┘
+            │ approved
+            ▼
+┌────────────────────────┐
+│ 5. rs-feat-impl        │
+└────────────────────────┘
+```
 
 1. Confirm one feature scope and explicit non-goals.
 2. If a reusable, long-lived, user-observable capability contract is missing,
@@ -66,6 +113,10 @@ Do not read unrelated owner directories merely because they exist.
    post-implementation facts as candidates for `rs-feat-accept`.
 8. Keep any working evidence in the single personal feature record and label
    it non-authoritative.
+9. Keep the design change traceable: state inside the design what request or
+   evidence path motivated it, link the requirements and architecture owner docs
+   it depends on, and leave the Git history of `docs/design/{slug}.md` as the
+   approval trail.
 
 ## Communication
 
@@ -92,6 +143,17 @@ no required title, field set, ordering, or placeholder values.
 ## Risks
 ## Verification
 ```
+
+## Error Handling（错误处理）
+
+| Error class | Trigger | Handling |
+|---|---|---|
+| Gate not passed | Goal, success condition, boundary, or non-goals are still unclear | Stop before writing and route to `rs-brainstorm`, `rs-feat-ff`, or back to `rs-feat`. |
+| Missing capability contract | No reusable user-observable requirement exists | Stop and route to `rs-req`; do not create a requirements doc as a side effect. |
+| Design already exists | `docs/design/{slug}.md` is present with conflicting content | Report the conflict and update in place following the directory's naming convention; never fork a second design file. |
+| Write failure | `docs/design/` cannot be created or written | Report the exact path and stop; do not fall back to `project/features/` for the formal design. |
+| Multiple slices | Independently deliverable slices or dependency ordering appear | Stop and route to `rs-roadmap` before writing feature-level design. |
+| Unreadable input | A linked requirements or architecture doc cannot be read | Report the gap and leave the dependent design section explicitly open rather than guessing. |
 
 ## Guardrails
 

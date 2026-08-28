@@ -4,3 +4,5 @@ __pycache__/
 video/node_modules/
 video/out/
 /project/
+/.onetool/state.json
+/.onetool/scan-baseline/

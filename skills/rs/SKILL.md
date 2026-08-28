@@ -1,8 +1,9 @@
 ---
 name: rs
 description: RelayStack root router. Use when the user asks which rs-* skill to use, wants the system overview, or gives an open-ended request.
-version: "0.1.4"
-updated: 2026-07-28
+metadata:
+  version: "0.2.0"
+  updated: 2026-08-28
 ---
 
 # RS
@@ -11,6 +12,60 @@ updated: 2026-07-28
 requests to the most appropriate `rs-*` skill or set of plausible next steps.
 
 It does not implement work. It only routes.
+
+## When to Use（触发条件 / 适用场景）
+
+| Scenario | Trigger | Behavior |
+|---|---|---|
+| Open-ended request | The user describes work without naming a skill | Run the quick scan and hand off to the smallest viable `rs-*` skill. |
+| Route unclear | The user asks which `rs-*` skill applies | Match the intent against the routing table and name one route, or the genuine alternatives. |
+| System overview | The user wants to understand the storage contract and skill layout | Explain the owner categories and personal records without writing files. |
+| Unadopted repository | `docs/context/` or its adoption contract is missing | Report the missing contract and route to `rs-onboard`. |
+
+### Do Not Use When（不适用场景）
+
+| Scenario | Route |
+|---|---|
+| The needed skill is already known | Invoke that `rs-*` skill directly |
+| The change should be made in this same turn | Invoke the owning `rs-*` skill directly; `rs` only routes |
+| A focused code question needs investigation | `rs-explore` |
+| An active work state should be resumed | `rs-continue` |
+
+## Workflow（工作流程）
+
+```text
+┌────────────────────────┐  docs/context/ missing  ┌──────────────┐
+│ 1. Quick Scan          ├────────────────────────►│ rs-onboard   │
+│    root, context, live │                         └──────────────┘
+│    state, ignore rule  │  live work state active ┌──────────────┐
+└───────────┬────────────┴────────────────────────►│ rs-continue  │
+            ▼                                      └──────────────┘
+┌────────────────────────┐  more than one fits
+│ 2. Match intent in the ├────────────────► name the genuine alternatives
+│    Routing Table       │
+└───────────┬────────────┘
+            ▼
+┌────────────────────────┐
+│ 3. Hand off to the     ├──► rs-feat / rs-issue / rs-req / rs-arch
+│    smallest viable     │    rs-roadmap / rs-explore / rs-learn / ...
+│    rs-* skill          │
+└───────────┬────────────┘
+            ▼
+┌────────────────────────┐
+│ 4. Report route and    │  no file is written from this entry
+│    evidence            │
+└────────────────────────┘
+```
+
+1. Run the `Quick Scan` checks below to gather the cheapest evidence available:
+   repository root, `docs/context/`, an applicable live work state, and whether
+   Git ignores `project/`.
+2. Match the user's request against the `Routing Table` intents, using the
+   `Storage Contract` to see which owner or personal path the work would touch.
+3. Hand off to the smallest viable `rs-*` skill, or name the plausible
+   alternatives when more than one route genuinely fits.
+4. Report the routing decision, the evidence behind it, and any missing fact,
+   without creating files or implementing work from this entry.
 
 ## Storage Contract
 
@@ -128,6 +183,16 @@ RelayStack does not prescribe a response template. Organize each response around
 the user's request and the evidence available. Mention routing, verification,
 documentation impact, unresolved facts, or next steps only when they are useful.
 Do not add empty sections or placeholder fields for consistency.
+
+## Error Handling（错误处理）
+
+| Error class | Trigger | Handling |
+|---|---|---|
+| Missing adoption contract | The repository root cannot be resolved, or `docs/context/` and its adoption contract are missing | Route to `rs-onboard` instead of guessing the project contract. A missing optional owner directory is not a failure. |
+| Nonexistent path | A path named by the request or by a work state does not exist | Say so and route on the evidence that does exist; never invent an owner doc. |
+| Personal tree not ignored | `project/` exists but Git does not ignore it | Report the misconfiguration and do not route personal-record writes into it. |
+| Stale work state | `project/handoffs/current-work-state.md` is stale, unreadable, or unrelated to the request | Ignore its claims and report that rather than following a stale manifest. |
+| Ambiguous route | Routing stays ambiguous after the quick scan | Ask one short question; do not start the work from this entry to resolve the ambiguity. |
 
 ## Rules
 

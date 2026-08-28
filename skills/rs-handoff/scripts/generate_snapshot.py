@@ -63,17 +63,6 @@ def first_existing_branch(root: Path) -> str:
     return run(["git", "branch", "--show-current"], root)
 
 
-def read_text(path: Path, max_chars: int = 2400) -> str:
-    if not path.exists() or not path.is_file():
-        return MISSING
-    text = path.read_text(encoding="utf-8", errors="replace").strip()
-    if not text:
-        return MISSING
-    if len(text) <= max_chars:
-        return text
-    return text[:max_chars].rstrip() + "\n...（已截断）"
-
-
 def project_files(root: Path, names: tuple[str, ...]) -> str:
     files: set[str] = set()
     for name in names:
@@ -205,9 +194,7 @@ class Evidence:
     diff_stat: str
     diff_names: str
     changed_files: str
-    readme: str
     docs: str
-    skills: str
 
 
 @dataclass
@@ -253,9 +240,7 @@ def collect_evidence(root: Path, doc_paths: tuple[str, ...] | None = None) -> Ev
         diff_stat=run(["git", "diff", "--stat"], root),
         diff_names=diff_names,
         changed_files=unique_lines(diff_names, extra=status_files(status)),
-        readme=read_text(root / "README.md"),
         docs=project_files(root, doc_paths or ("docs/context",)),
-        skills=project_files(root, ("skills",)),
     )
 
 
@@ -443,35 +428,19 @@ def overlapping_scopes(records: list[AgentRecord]) -> list[str]:
 def boundary_markdown(records: list[AgentRecord]) -> str:
     if not records:
         return MISSING
-
-    lines: list[str] = []
-    for record in records:
-        lines.extend(
-            [
-                f"- Agent：{record.agent}",
-                f"  - 职责：{record.role}",
-                f"  - 写入范围：{', '.join(record.write_scope) if record.write_scope else MISSING}",
-                f"  - 状态：{record.status}",
-                f"  - 采纳状态：{record.adoption}",
-                f"  - 已采纳输出：{record.adopted_output}",
-                f"  - 未采纳原因：{record.rejected_reason}",
-                f"  - 显式冲突：{', '.join(record.conflicts) if record.conflicts else MISSING}",
-                f"  - 验证：{', '.join(record.verification) if record.verification else MISSING}",
-            ]
-        )
-
+    # 单条记录的角色、写入范围、采纳与验证详情已由「Agent 交接信息」完整渲染，
+    # 这里只保留跨 agent 的并行边界分析，避免同一批字段重复出现。
     scope_conflicts = overlapping_scopes(records)
     failed = [record.agent for record in records if record.status == "failed"]
     rejected = [record.agent for record in records if record.adoption == "rejected"]
-    lines.extend(
+    return "\n".join(
         [
-            "",
+            "- 单条记录的角色、写入范围、采纳与验证详情见「Agent 交接信息」。",
             f"- 潜在写入冲突：{', '.join(scope_conflicts) if scope_conflicts else MISSING}",
             f"- 失败记录观察项：{', '.join(failed) if failed else MISSING}",
             f"- 未采纳记录观察项：{', '.join(rejected) if rejected else MISSING}",
         ]
     )
-    return "\n".join(lines)
 
 
 def inline_items(items: object) -> str:
@@ -525,7 +494,6 @@ def evidence_map_markdown(
     work_state: dict[str, object],
 ) -> str:
     changed_source = "git diff --name-only + git status --short"
-    docs_source = "README.md 内容摘录 + 本轮选中的 owner-doc 路径清单"
     agent_source = "--agent-record" if records else MISSING
     state_source = work_state.get("path", "project/handoffs/current-work-state.md")
     manifest_present = bool(work_state.get("context_manifest_present"))
@@ -550,9 +518,6 @@ def evidence_map_markdown(
             f"- 主要改动文件：{evidence.changed_files}",
             f"  - 证据来源：{changed_source}",
             "  - 可信度：高" if evidence.changed_files != MISSING else "  - 可信度：未验证",
-            f"- 项目上下文：{docs_source}",
-            "  - 证据来源：本地文件系统",
-            "  - 可信度：高",
             f"- 选中的 owner docs：{evidence.docs}",
             "  - 证据来源：docs/context、current-work-state manifest/backlinks 或 work-id 精确匹配",
             "  - 可信度：高" if evidence.docs != MISSING else "  - 可信度：未验证",
@@ -565,14 +530,15 @@ def evidence_map_markdown(
 
 def risk_register_markdown(args: argparse.Namespace) -> str:
     risk = args.risk or MISSING
-    mitigation = args.risk_mitigation or args.next_step
     if risk == MISSING:
-        mitigation = MISSING
+        return f"- 风险：{risk}"
+    # 缓解动作不能回退到下一步：两者语义不同，缺省时如实标注未提供。
+    mitigation = args.risk_mitigation or NOT_PROVIDED
     return "\n".join(
         [
             f"- 风险：{risk}",
-            f"- 触发条件：{args.risk_trigger if risk != MISSING else MISSING}",
-            f"- 影响：{args.risk_impact if risk != MISSING else MISSING}",
+            f"- 触发条件：{args.risk_trigger}",
+            f"- 影响：{args.risk_impact}",
             f"- 缓解动作：{mitigation}",
         ]
     )
@@ -601,6 +567,8 @@ def quality_report(
         "completed_work": present(args.completed),
         "changed_files": evidence.changed_files != MISSING,
         "why": present(args.why),
+        # 快照始终渲染 阻塞/风险 两行，默认值「未发现」本身就是合法的
+        # “无阻塞/无风险”答案，因此该问题总是由文档回答。
         "risks_or_blockers": True,
         "next_step": present(args.next_step),
         "validation": present(args.validation),
@@ -609,7 +577,7 @@ def quality_report(
         "current_goal": present(args.goal),
         "current_stage": present(args.stage),
         "changed_files": evidence.changed_files != MISSING,
-        "project_context": evidence.readme != MISSING or evidence.docs != MISSING or evidence.skills != MISSING,
+        "selected_owner_docs": evidence.docs != MISSING,
         "current_work_state": bool(work_state.get("present")),
         "context_manifest": bool(work_state.get("context_manifest_present")),
     }
@@ -693,7 +661,6 @@ def render(
     work_state: dict[str, object],
 ) -> str:
     blocker = args.blocker or MISSING
-    risk = args.risk or MISSING
     if blocker != MISSING:
         can_continue = "需要处理阻塞"
     elif not work_state.get("present"):
@@ -746,7 +713,7 @@ def render(
 
 ## 6. 阻塞与风险
 - 阻塞：{blocker}
-- 风险：{risk}
+{risk_register_markdown(args)}
 - 需要用户确认：{args.needs_confirmation}
 
 ## 7. Context Manifest
@@ -755,21 +722,10 @@ def render(
 ## 8. Evidence Map
 {evidence_map_markdown(args, evidence, agent_records, work_state)}
 
-## 9. Risk Register
-{risk_register_markdown(args)}
-
-## 10. Next Action Contract
+## 9. Next Action Contract
 {next_action_contract_markdown(args)}
 
-## 11. 项目上下文
-- README：
-{code_block(evidence.readme)}
-- docs：
-{code_block(evidence.docs)}
-- skills：
-{code_block(evidence.skills)}
-
-## 12. Agent 交接信息
+## 10. Agent 交接信息
 - 参与代理与结论：
 {bullet(args.agent_summary)}
 - Agent records：
@@ -778,12 +734,7 @@ def render(
 {bullet(args.reusable_finding)}
 - 修改原因：{args.why}
 
-## 13. 下一步
-1. 下一步动作：{args.next_step}
-2. 验证方式：{args.validation}
-3. 完成标志：{args.done_when}
-
-## 14. 复现命令
+## 11. 复现命令
 ```bash
 git status --short
 git diff --stat
@@ -791,7 +742,7 @@ git diff --name-only
 git log --oneline -n 5
 ```
 
-## 15. Agent 并行边界
+## 12. Agent 并行边界
 {boundary_markdown(agent_records)}
 """
 
@@ -968,7 +919,6 @@ def self_test() -> None:
         root.mkdir()
         subprocess.run(["git", "init", "-q"], cwd=root, check=True)
         (root / ".gitignore").write_text("/project/\n", encoding="utf-8")
-        (root / "README.md").write_text("test readme\n", encoding="utf-8")
         (root / "docs" / "context").mkdir(parents=True)
         (root / "docs" / "context" / "allowed.md").write_text("allowed\n", encoding="utf-8")
         (root / "docs" / "dev").mkdir(parents=True)
@@ -1107,9 +1057,9 @@ Markdown record 可解析。
         assert '"lifecycle_state": "active"' in text
         assert "rs-feat-accept" in text
         assert "## 3. 工作区状态" in text
+        assert "## 6. 阻塞与风险" in text
         assert "## 7. Context Manifest" in text
         assert "## 8. Evidence Map" in text
-        assert "README.md 内容摘录" in text
         assert "docs/context/**" not in text
         assert "handoff/**" not in text
         assert "docs/context/allowed.md" in text
@@ -1119,9 +1069,19 @@ Markdown record 可解析。
             ".gitignore",
             "docs/new.md",
         ]
-        assert "## 9. Risk Register" in text
-        assert "## 10. Next Action Contract" in text
-        assert "## 11. 项目上下文" in text
+        # 风险只出现一次：Risk Register 已并入「阻塞与风险」。
+        assert text.count("- 风险：") == 1
+        assert "触发条件" in text
+        assert "缓解动作" in text
+        assert "## 9. Risk Register" not in text
+        # 下一步只出现一次：下一步已并入 Next Action Contract。
+        assert "## 9. Next Action Contract" in text
+        assert text.count("下一步动作：") == 1
+        assert "## 13. 下一步" not in text
+        assert "## 10. Agent 交接信息" in text
+        # 项目上下文已移除：README/owner-doc/skills 内容由同仓库的接手方直接读取，
+        # 作用域证据由 Evidence Map 的「选中的 owner docs」与 Context Manifest 承担。
+        assert "## 10. 项目上下文" not in text
         assert "git status --short" in text
         assert "完成脚本渲染" in text
         assert "为关键结论附证据来源" in text
@@ -1130,7 +1090,7 @@ Markdown record 可解析。
         assert "reviewer_a" in text
         assert "记录文件不存在：missing.json" in text
         assert "已采纳输出" in text
-        assert "## 15. Agent 并行边界" in text
+        assert "## 12. Agent 并行边界" in text
         assert "潜在写入冲突" in text
         assert "reviewer_a, worker_a" in text
 

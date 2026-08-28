@@ -1,8 +1,9 @@
 ---
 name: rs-feat
-description: Route a RelayStack feature change through the smallest safe path without implementing or writing owner docs.
-version: "0.1.4"
-updated: 2026-07-28
+description: Route a RelayStack feature change through the smallest safe path without implementing or writing owner docs. Use when a request adds a new capability and the path among fast-path, design, requirements, or roadmap is undecided.
+metadata:
+  version: "0.2.0"
+  updated: 2026-08-28
 ---
 
 # RS Feat
@@ -22,17 +23,50 @@ Clear, bounded, low-risk work may use `rs-feat-ff`. Optional process evidence
 stays in one Git-ignored personal feature record; one-turn work normally has no
 record.
 
-## Do Not Use When
+## When to Use（触发条件 / 适用场景）
 
-- The request is tiny, clear, and low risk; use `rs-feat-ff`.
-- Existing behavior is broken; use `rs-issue`.
-- The work is too large for one feature slice; use `rs-roadmap`.
+| Scenario | Trigger | Behavior |
+|---|---|---|
+| Undecided feature path | The request adds behavior that does not exist yet and the path is undecided | Read the directly related owner docs, state what is known and missing, then route. |
+| Fast-path candidate | The size is unclear on arrival and turns out to be one small, clear, low-risk slice | Route to `rs-feat-ff` without a design phase. |
+| Approval-worthy decision | One coherent feature needs an approved behavior or contract decision | Route to `rs-feat-design` before any implementation. |
+| Oversized scope | Independently deliverable slices or dependency ordering are visible | Route to `rs-roadmap` instead of opening one feature path. |
+
+### Do Not Use When（不适用场景）
+
+| Scenario | Route |
+|---|---|
+| The request is tiny, clear, and low risk | `rs-feat-ff` |
+| Existing behavior is broken | `rs-issue` |
+| The work is too large for one feature slice | `rs-roadmap` |
 
 Cross-module impact alone does not make work a roadmap. If one coherent
 user-facing behavior needs API, type, permission, and doc changes, route to
 `rs-feat-design` first.
 
-## Workflow
+## Workflow（工作流程）
+
+```text
+┌────────────────────────┐   missing   ┌─────────────┐
+│ 1. Read docs/context/  ├────────────►│  rs-onboard │
+└───────────┬────────────┘             └─────────────┘
+            ▼
+┌────────────────────────┐
+│ 2. State known /       │  goal, terminology, contract impact
+│    missing / affected  │
+└───────────┬────────────┘
+            ▼
+┌────────────────────────┐
+│ 3. Scope gate          ├──── tiny, clear, low risk ───► rs-feat-ff
+│                        ├──── capability missing ──────► rs-req
+│                        ├──── many slices ─────────────► rs-roadmap
+└───────────┬────────────┘
+            │ approval-worthy decision
+            ▼
+┌────────────────────────┐    ┌──────────────┐    ┌────────────────┐
+│ 4. rs-feat-design      ├───►│ rs-feat-impl ├───►│ rs-feat-accept │
+└────────────────────────┘    └──────────────┘    └────────────────┘
+```
 
 1. Read `docs/context/`; when the matching current-work-state exists, read its
    `backlinks` and `context_manifest`; then read only slug-matched or directly
@@ -79,6 +113,16 @@ It is non-authoritative and must remain ignored by Git. It may contain
 brainstorm context, checklists, implementation notes, acceptance evidence, and
 backlinks, but it must never replace the approved team design. Do not create a
 separate acceptance archive for the same feature.
+
+## Error Handling（错误处理）
+
+| Error class | Trigger | Handling |
+|---|---|---|
+| Missing context adoption | `docs/context/` or its adoption contract is missing | Route to `rs-onboard` before making any feature routing decision. |
+| Missing referenced input | A referenced design, requirement, or backlog path does not exist | Report the missing input instead of treating its absence as approval to implement. |
+| Unevaluable scope gate | Goal, terminology, or contract impact is unknown | Ask for that one fact rather than guessing a route. |
+| Broken behavior instead | The request turns out to be broken existing behavior | Stop and hand it to `rs-issue` instead of opening a feature path. |
+| Unusable personal root | The personal root is unusable, or `/project/` is not ignored by Git | Report it and skip the optional feature record rather than writing a partial one. |
 
 ## Rules
 

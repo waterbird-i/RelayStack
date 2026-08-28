@@ -1,0 +1,312 @@
+{
+  "manifestVersion": 1,
+  "bundle": {
+    "name": "relaystack",
+    "displayName": "RelayStack",
+    "repository": "https://github.com/waterbird-i/RelayStack",
+    "skillsRoot": "skills"
+  },
+  "defaults": {
+    "publishScope": "hub",
+    "tagIds": [
+      2,
+      8
+    ],
+    "workspaceId": null
+  },
+  "list": {
+    "name": "RelayStack",
+    "description": "RelayStack 是一组 repo-local skills，也是一套 AI 辅助开发的交接协议，让工作可交接、可验证、可复用。",
+    "scopeType": "PUBLIC"
+  },
+  "skills": [
+    {
+      "name": "rs",
+      "displayName": "rs（RelayStack 总入口）",
+      "group": "Router",
+      "briefDesc": "不确定该用哪个 RelayStack 技能时的总入口：识别意图并路由到最小可用的 rs-* 技能。",
+      "whenToUse": [
+        "用户给出开放式请求，不清楚该走功能流程还是问题流程",
+        "需要 RelayStack 全景概览或技能选择建议"
+      ],
+      "tagIds": [],
+      "publishScope": null
+    },
+    {
+      "name": "rs-onboard",
+      "displayName": "rs-onboard（仓库接入）",
+      "group": "Adoption",
+      "briefDesc": "把仓库接入 RelayStack：建立项目上下文，审计 docs/ 下可选的团队 owner 文档布局。",
+      "whenToUse": [
+        "新仓库或既有仓库第一次采用 RelayStack 流程",
+        "需要确认哪些 owner 文档缺失或过期"
+      ],
+      "tagIds": [],
+      "publishScope": null
+    },
+    {
+      "name": "rs-req",
+      "displayName": "rs-req（需求文档）",
+      "group": "Requirements & Architecture",
+      "briefDesc": "维护 docs/requirements/ 需求吸引子文档：新增或更新稳定的能力需求描述。",
+      "whenToUse": [
+        "需要沉淀一条长期有效的能力需求",
+        "既有需求文档与当前产品行为不一致"
+      ],
+      "tagIds": [],
+      "publishScope": null
+    },
+    {
+      "name": "rs-arch",
+      "displayName": "rs-arch（架构文档）",
+      "group": "Requirements & Architecture",
+      "briefDesc": "维护 docs/architecture/ 架构文档：回填、更新或校验当前技术结构与模块边界。",
+      "whenToUse": [
+        "模块边界或技术结构发生变化后需要同步文档",
+        "接手项目时需要先补齐架构现状描述"
+      ],
+      "tagIds": [],
+      "publishScope": null
+    },
+    {
+      "name": "rs-roadmap",
+      "displayName": "rs-roadmap（目标拆分）",
+      "group": "Roadmap",
+      "briefDesc": "目标太大、一次功能改不完时，拆成多轮推进计划，个人 roadmap 与团队 backlog 分开维护。",
+      "whenToUse": [
+        "一个目标需要多个功能轮次才能完成",
+        "需要把大目标切成可独立验证的小步"
+      ],
+      "tagIds": [],
+      "publishScope": null
+    },
+    {
+      "name": "rs-brainstorm",
+      "displayName": "rs-brainstorm（想法分诊）",
+      "group": "Discussion Entry",
+      "briefDesc": "想法还不清晰时先讨论：分诊到快速功能、正式设计或 roadmap，并可留一条个人记录。",
+      "whenToUse": [
+        "需求描述模糊，还不确定要不要做、怎么做",
+        "需要在动手前先收敛方案边界"
+      ],
+      "tagIds": [],
+      "publishScope": null
+    },
+    {
+      "name": "rs-feat",
+      "displayName": "rs-feat（功能路由）",
+      "group": "Feature Flow",
+      "briefDesc": "新增能力的入口：把功能改动路由到最小安全路径，本身不写代码也不写 owner 文档。",
+      "whenToUse": [
+        "接到一个新功能请求，需要判断走快车道还是正式设计",
+        "不确定这次改动是否需要设计评审"
+      ],
+      "tagIds": [],
+      "publishScope": null
+    },
+    {
+      "name": "rs-feat-design",
+      "displayName": "rs-feat-design（功能设计）",
+      "group": "Feature Flow",
+      "briefDesc": "审批门槛要求时，在 docs/design/ 下产出一份团队认可的功能设计文档。",
+      "whenToUse": [
+        "改动跨模块、有兼容性风险或需要评审",
+        "实现前需要先固化接口与验收标准"
+      ],
+      "tagIds": [],
+      "publishScope": null
+    },
+    {
+      "name": "rs-feat-impl",
+      "displayName": "rs-feat-impl（功能实现）",
+      "group": "Feature Flow",
+      "briefDesc": "按 docs/design/ 下已审批的设计实现功能，并完成对应验证。",
+      "whenToUse": [
+        "设计已通过审批，进入编码阶段",
+        "需要按既定验收标准边实现边验证"
+      ],
+      "tagIds": [],
+      "publishScope": null
+    },
+    {
+      "name": "rs-feat-accept",
+      "displayName": "rs-feat-accept（功能验收）",
+      "group": "Feature Flow",
+      "briefDesc": "对照已审批设计验收实现，并在持久事实变更时更新对应的团队 owner 文档。",
+      "whenToUse": [
+        "功能实现完成，需要确认是否达成设计目标",
+        "改动影响了需求、架构或决策等长期文档"
+      ],
+      "tagIds": [],
+      "publishScope": null
+    },
+    {
+      "name": "rs-feat-ff",
+      "displayName": "rs-feat-ff（功能快车道）",
+      "group": "Feature Flow",
+      "briefDesc": "改动很小、清晰且低风险时走快车道，跳过设计阶段直接实现并验证。",
+      "whenToUse": [
+        "文案、参数、单点逻辑等小改动",
+        "需求明确、影响面可一眼看清"
+      ],
+      "tagIds": [],
+      "publishScope": null
+    },
+    {
+      "name": "rs-issue",
+      "displayName": "rs-issue（问题路由）",
+      "group": "Issue Flow",
+      "briefDesc": "行为异常的入口：把问题路由到最小的诊断或修复路径，本身不改代码。",
+      "whenToUse": [
+        "收到 bug 反馈，不确定要先复现还是先定位",
+        "需要判断问题值不值得走完整诊断流程"
+      ],
+      "tagIds": [],
+      "publishScope": null
+    },
+    {
+      "name": "rs-issue-report",
+      "displayName": "rs-issue-report（问题记录）",
+      "group": "Issue Flow",
+      "briefDesc": "需要结构化复现证据时，记录问题现象、复现步骤与影响范围。",
+      "whenToUse": [
+        "问题偶发或复现步骤复杂，需要先固定证据",
+        "需要把问题交给别人继续跟进"
+      ],
+      "tagIds": [],
+      "publishScope": null
+    },
+    {
+      "name": "rs-issue-analyze",
+      "displayName": "rs-issue-analyze（问题诊断）",
+      "group": "Issue Flow",
+      "briefDesc": "问题原因不清或风险较高时，先诊断根因并给出修复方案，不强制先写报告。",
+      "whenToUse": [
+        "症状与代码路径对不上，需要定位根因",
+        "多个可疑原因需要用证据排除"
+      ],
+      "tagIds": [],
+      "publishScope": null
+    },
+    {
+      "name": "rs-issue-fix",
+      "displayName": "rs-issue-fix（问题修复）",
+      "group": "Issue Flow",
+      "briefDesc": "修复方案已确认后应用改动、验证效果，并评估对文档的影响。",
+      "whenToUse": [
+        "根因已明确，进入修复与回归验证",
+        "修复改变了既有约定或长期事实"
+      ],
+      "tagIds": [],
+      "publishScope": null
+    },
+    {
+      "name": "rs-learn",
+      "displayName": "rs-learn（经验沉淀）",
+      "group": "Knowledge",
+      "briefDesc": "工作中踩到坑或验证出好做法时，沉淀成一条可复用的经验记录。",
+      "whenToUse": [
+        "排查完一个非显然的问题，想留下教训",
+        "验证出比原做法更好的实践"
+      ],
+      "tagIds": [],
+      "publishScope": null
+    },
+    {
+      "name": "rs-trick",
+      "displayName": "rs-trick（技巧记录）",
+      "group": "Knowledge",
+      "briefDesc": "遇到可复用的编码套路、库用法或技术配方时，记录成技巧条目备查。",
+      "whenToUse": [
+        "摸清了某个库或命令的正确用法",
+        "同一段模式将来还会再写一遍"
+      ],
+      "tagIds": [],
+      "publishScope": null
+    },
+    {
+      "name": "rs-decide",
+      "displayName": "rs-decide（决策记录）",
+      "group": "Knowledge",
+      "briefDesc": "技术决策、约束或约定已经拍板后，落成长期有效的决策记录。",
+      "whenToUse": [
+        "选型或约定已确定，需要固化避免反复讨论",
+        "决策会影响后续多次改动的边界"
+      ],
+      "tagIds": [],
+      "publishScope": null
+    },
+    {
+      "name": "rs-explore",
+      "displayName": "rs-explore（定向探索）",
+      "group": "Exploration & Docs",
+      "briefDesc": "需要回答一个聚焦问题时，探索代码或文档并保留可复用的证据。",
+      "whenToUse": [
+        "动手前需要先弄清某段逻辑怎么走",
+        "结论需要带上文件与行号等证据"
+      ],
+      "tagIds": [],
+      "publishScope": null
+    },
+    {
+      "name": "rs-guide",
+      "displayName": "rs-guide（使用指南）",
+      "group": "Exploration & Docs",
+      "briefDesc": "基于项目文档与真实代码，写面向外部读者的任务型 how-to 指南。",
+      "whenToUse": [
+        "需要回答“我该怎么用它做 X”",
+        "已有文档偏内部视角，缺少上手路径"
+      ],
+      "tagIds": [],
+      "publishScope": null
+    },
+    {
+      "name": "rs-libdoc",
+      "displayName": "rs-libdoc（参考文档）",
+      "group": "Exploration & Docs",
+      "briefDesc": "为公共 API、命令行或可复用组件编写权威参考文档。",
+      "whenToUse": [
+        "对外暴露的接口或命令缺少准确说明",
+        "参数、返回值与错误码需要逐项对齐代码"
+      ],
+      "tagIds": [],
+      "publishScope": null
+    },
+    {
+      "name": "rs-handoff",
+      "displayName": "rs-handoff（交接快照）",
+      "group": "Handoff",
+      "briefDesc": "要把当前工作交给下一个人或 Agent 时，用工作区真实证据生成一份交接快照。",
+      "whenToUse": [
+        "下班、换人或换 Agent 前需要留下上下文",
+        "需要把改动、风险与下一步写成可验证的快照"
+      ],
+      "tagIds": [],
+      "publishScope": null
+    },
+    {
+      "name": "rs-continue",
+      "displayName": "rs-continue（接手续作）",
+      "group": "Handoff",
+      "briefDesc": "接手他人的交接快照时，认领当前唯一工作状态并路由到下一阶段。",
+      "whenToUse": [
+        "拿到一份新鲜快照要继续别人的工作",
+        "需要确认快照是否过期再决定怎么接"
+      ],
+      "tagIds": [],
+      "publishScope": null
+    },
+    {
+      "name": "rs-finish-work",
+      "displayName": "rs-finish-work（收尾关单）",
+      "group": "Handoff",
+      "briefDesc": "工作完成并生成新快照后，关闭当前工作状态并留下交接或沉淀作为下一步。",
+      "whenToUse": [
+        "当前工作项已完成且验证通过",
+        "需要清掉活跃状态避免与下一轮混在一起"
+      ],
+      "tagIds": [],
+      "publishScope": null
+    }
+  ]
+}

@@ -1,8 +1,9 @@
 ---
 name: rs-continue
-description: Consume a fresh RelayStack handoff snapshot, claim the active current-work-state, and route to the next stage.
-version: "0.1.1"
-updated: 2026-07-28
+description: Consume a fresh RelayStack handoff snapshot, claim the active current-work-state, and route to the next stage. Use when taking over from a snapshot whose live state is still active and carries a context manifest.
+metadata:
+  version: "0.2.0"
+  updated: 2026-08-28
 ---
 
 # RS Continue
@@ -14,13 +15,67 @@ This is a thin state-machine entry over
 `project/handoffs/current-work-state.md`. It is not a queue, task tracker,
 permission model, database, or team journal.
 
-## Inputs
+## When to Use（触发条件 / 适用场景）
 
-- a handoff snapshot path
-- an existing active `project/handoffs/current-work-state.md`
-- the new owner or claimant when known
+| Scenario | Trigger | Behavior |
+|---|---|---|
+| Takeover | A fresh handoff snapshot exists and its live state is still active | Claim the state with `continue` and route the single `next_skill`. |
+| Manifest-scoped reading | The claimed state declares `context_manifest` buckets | Read only the `docs`, `code`, and `evidence` paths it names. |
+| Automatic execution | The snapshot carries an `execution_contract` | Run the complete action / validation / rollback loop and let it write `execution_result`. |
+| Stage routing | The claim succeeded and the next phase must be chosen | Route exactly one of `design`, `implement`, `accept`, `handoff`, or `sediment`. |
 
-## Workflow
+### Do Not Use When（不适用场景）
+
+| Scenario | Route |
+|---|---|
+| The snapshot is missing or stale | `rs-handoff` |
+| The live state is finished or has no context manifest | `rs-handoff` for a new live item |
+| The work item is complete and its state must be closed | `rs-finish-work` |
+| A durable fact must become team documentation | the owner skill for that doc |
+
+## Inputs（参数说明）
+
+| Input | Required | Notes |
+|---|---|---|
+| handoff snapshot path | required | Must be fresh and carry a machine-readable quality block. |
+| active `project/handoffs/current-work-state.md` | required | Must be active, share the snapshot `id` / `work_id`, and carry a non-empty `context_manifest`. |
+| new owner or claimant | optional | Passed as `--claimed-by` and recorded as `claimed_by`. |
+
+## Workflow（工作流程）
+
+```text
+┌──────────────────────────────┐   stale snapshot
+│ 1-2. Read the quality block  ├──────────────► rs-handoff regenerates it
+│      and verify freshness    │
+└───────────────┬──────────────┘
+                ▼
+┌──────────────────────────────┐   work_id differs
+│ 3. Match the snapshot and    ├──────────────► stop, nothing is claimed
+│    live state id / work_id   │
+└───────────────┬──────────────┘
+                ▼
+┌──────────────────────────────┐   finished or empty manifest
+│ 4. Require an active state   ├──────────────► ask for a fresh handoff
+│    with a non-empty manifest │
+└───────────────┬──────────────┘
+                ▼
+┌──────────────────────────────┐
+│ 5-6. Claim with continue,    │
+│      read manifest buckets   │
+└───────────────┬──────────────┘
+                ▼
+┌──────────────────────────────┐  contract      ┌────────────────────────┐
+│ 7-8. Route the single        ├───────────────►│ execute loop: action / │
+│      next_skill, or run      │                │ validation / rollback  │
+│      the execute loop        │                └────────────┬───────────┘
+└───────────────┬──────────────┘                             │ failure
+                │ success                                    ▼
+                ▼                               ┌────────────────────────┐
+┌──────────────────────────────┐                │ state stays active for │
+│ 9. Report the claimed state  │                │ retry, no next skill   │
+│    and the chosen next skill │                └────────────────────────┘
+└──────────────────────────────┘
+```
 
 1. Read the snapshot's machine-readable quality block.
 2. Verify freshness before using any snapshot claims.
@@ -60,6 +115,17 @@ python3 <relaystack-plugin>/skills/rs-handoff/scripts/manage_work_state.py \
 9. Only after the active state is successfully claimed, communicate the updated
    state path, chosen next skill, and any missing fact in the form most useful
    for continuation. Do not use a fixed response template.
+
+## Error Handling（错误处理）
+
+| Error class | Trigger | Handling |
+|---|---|---|
+| Unusable snapshot | The snapshot path is missing, or its machine-readable quality block cannot be parsed | Stop: the snapshot cannot be consumed and nothing is claimed. |
+| Stale or mismatched snapshot | `manage_work_state.py` exits non-zero because the snapshot is stale or the `work_id` does not match | Ask for a fresh handoff instead of hand-editing `current-work-state.md`. |
+| Unusable live state | The state manager reports a finished state or an empty `context_manifest` | Ask for a fresh handoff; nothing is claimed. |
+| Unresolved script path | The plugin script path cannot be resolved | Report it rather than guessing a repository-relative location for the state manager. |
+| Missing manifest input | A declared `context_manifest` path no longer exists | Report the missing input; do not read the whole repository to compensate. |
+| Execution failure | `execute` fails | Leave the state active, report the recorded attempts and rollback output, and do not route the next skill as if it had succeeded. |
 
 ## Guardrails
 

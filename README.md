@@ -182,8 +182,8 @@ It also carries three small quality contracts:
 
 - `Evidence Map`: ties key claims to local sources such as Git evidence,
   project docs, user input, and agent records.
-- `Risk Register`: records the risk, trigger, impact, and mitigation instead
-  of a vague warning.
+- `Risk Register` (merged into the `阻塞与风险` section): records the risk,
+  trigger, impact, and mitigation instead of a vague warning.
 - `Next Action Contract`: names the next action, inputs, touched files,
   validation command, and done signal.
 
@@ -201,8 +201,9 @@ step and rewrites that one state. `rs-finish-work` closes the live state and
 leaves the next step as handoff or knowledge sediment.
 
 When multiple agent records are attached, the snapshot also includes an
-`Agent parallel boundary` section: write scopes, adoption state, conflicts,
-validation, and overlapping file-scope warnings.
+`Agent 并行边界` section that flags overlapping write scopes, failed records,
+and rejected records; per-record role, write scope, adoption, and verification
+details live in the `Agent 交接信息` section.
 
 Agent records can be JSON or Markdown frontmatter. Useful fields:
 
@@ -275,7 +276,53 @@ Useful checks:
 python3 scripts/install_skills.py --self-test
 python3 skills/rs-handoff/scripts/generate_snapshot.py --self-test
 python3 skills/rs-handoff/scripts/manage_work_state.py --self-test
+python3 scripts/publish_onetool.py --self-test
 ```
+
+## Publish to OneTool
+
+`.onetool/manifest.json` is the publish list: one entry per skill with the
+platform-facing display name, brief description, scenarios, and scene tag ids,
+plus a `list` block naming the platform 清单 that should mirror the repository.
+Everything the platform assigns back — skill ids, list id, workspace id, publish
+timestamps — is stored in the ignored `.onetool/state.json`, so no internal id is
+committed. `scripts/publish_onetool.py` turns each entry into one
+non-interactive `skkill publish` call, so the list — not the command line — is
+the source of truth.
+
+Prerequisites: `npm i -g @steven-y/skkill`, plus the intranet publisher CLI:
+
+```bash
+curl -fsSL https://bj.bcebos.com/onetool/oneskill-cli/install.sh | bash
+oneskill login --token <ugate-token>   # token from the intranet OneTool platform
+```
+
+Review the list, check the skills, then dry run and publish:
+
+```bash
+python3 scripts/publish_onetool.py --list                  # print the list
+python3 scripts/publish_onetool.py --refresh               # sync entries with skills/
+python3 scripts/publish_onetool.py --check --all --strict  # run skkill validate
+python3 scripts/publish_onetool.py --sync-ids --all        # learn ids of published skills
+python3 scripts/publish_onetool.py --all                   # dry run, publishes nothing
+python3 scripts/publish_onetool.py --all --yes             # publish, then sync the 清单
+```
+
+Scene tag ids come from `oneskill tags` and live in `defaults.tagIds`.
+`defaults.publishScope` selects the scope: `hub` posts to the public square and
+triggers the platform security scan, `workspace` keeps the skill inside a space.
+Before publishing, the script probes `oneskill info` per skill so an existing
+platform entry is updated instead of duplicated (`--no-sync-ids` skips the
+probe). After publishing, every known skill id is pushed into the platform 清单
+named by `manifest.list`, which is created when missing and appended
+idempotently otherwise; `--no-sync-list` skips that step and `--sync-list` runs
+it on its own.
+
+Transient intranet API failures (connection resets, `5xx`) are retried, and a
+failed publish is re-probed with `oneskill info` first so a retry updates the
+skill instead of creating a duplicate. When a batch 清单 add fails, the script
+falls back to adding one skill at a time and names the ids the platform
+rejected.
 
 ## Skill Overview
 
@@ -319,6 +366,12 @@ Use Superpower when the agent needs more capability. Use Trellis when the team
 wants a broader workspace convention. Use OpenSpec when the main gap is
 spec-first change definition. Use RelayStack when the main gap is handoff:
 what changed, why, what is risky, and how the next owner continues.
+
+These tools check different things and are not interchangeable. RelayStack's
+freshness check compares only the Git evidence summary captured at snapshot
+generation with the summary in the handoff workspace. It detects that a
+snapshot may be stale; it does not verify snapshot transfer integrity or prove
+that two workspaces, or their handoff states, are fully identical.
 
 ## Continuation Cost
 

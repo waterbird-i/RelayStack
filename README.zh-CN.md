@@ -191,7 +191,8 @@ Fix 和 Verification 可以按需追加到同一个文件，但都不是必经�
 
 - `Evidence Map`：把关键结论绑定到本地来源，例如 Git 证据、项目文档、
   用户输入和 agent record。
-- `Risk Register`：记录风险、触发条件、影响和缓解动作，而不是泛泛写“有风险”。
+- `Risk Register`（并入「阻塞与风险」一节）：记录风险、触发条件、影响和缓解动作，
+  而不是泛泛写“有风险”。
 - `Next Action Contract`：写清下一步动作、输入、触达文件、验证命令和完成标志。
 
 snapshot 顶部还包含机器可读质量块，记录 7 个交接问题缺了几个、Evidence Map
@@ -203,8 +204,9 @@ snapshot 顶部还包含机器可读质量块，记录 7 个交接问题缺了�
 状态时生成。`rs-continue` 先校验 snapshot，再消费 active 且 manifest 非空的 live 状态，
 认领下一步并重写这一个状态；`rs-finish-work` 则关闭它，把后续动作留给 handoff 或知识沉淀。
 
-当附加多个 agent records 时，snapshot 还会生成 `Agent 并行边界`，记录写入范围、
-采纳状态、冲突、验证结果和文件范围重叠警告。
+当附加多个 agent records 时，snapshot 还会生成 `Agent 并行边界`，只保留跨 agent
+的重叠写入范围、失败记录与未采纳记录观察；单条记录的角色、写入范围、采纳与验证详情
+在 `Agent 交接信息` 一节，避免重复。
 
 Agent record 可以是 JSON，也可以是 Markdown frontmatter。常用字段：
 
@@ -275,7 +277,45 @@ python3 skills/rs-handoff/scripts/generate_snapshot.py \
 python3 scripts/install_skills.py --self-test
 python3 skills/rs-handoff/scripts/generate_snapshot.py --self-test
 python3 skills/rs-handoff/scripts/manage_work_state.py --self-test
+python3 scripts/publish_onetool.py --self-test
 ```
+
+## 发布到 OneTool
+
+`.onetool/manifest.json` 是发布清单：每个技能一条记录，包含平台展示名称、简要
+描述、适用场景与场景标签 ID，另有一个 `list` 段声明与仓库对齐的平台清单。
+平台回写的内部信息（skillId、清单 ID、空间 ID、发布时间）都存在被 Git 忽略的
+`.onetool/state.json`，不进入提交。`scripts/publish_onetool.py` 把每条记录变成
+一次非交互的 `skkill publish` 调用，真相在清单里，不在命令行参数里。
+
+前置条件：`npm i -g @steven-y/skkill`，以及内网发布器 CLI：
+
+```bash
+curl -fsSL https://bj.bcebos.com/onetool/oneskill-cli/install.sh | bash
+oneskill login --token <ugate-token>   # token 从内网 OneTool 平台获取
+```
+
+先看清单、跑校验，再 dry-run，最后真正发布：
+
+```bash
+python3 scripts/publish_onetool.py --list                  # 打印清单
+python3 scripts/publish_onetool.py --refresh               # 用 skills/ 同步清单条目
+python3 scripts/publish_onetool.py --check --all --strict  # 跑 skkill validate
+python3 scripts/publish_onetool.py --sync-ids --all        # 探测平台已有 skillId
+python3 scripts/publish_onetool.py --all                   # dry-run，不发布任何内容
+python3 scripts/publish_onetool.py --all --yes             # 真正发布，并同步平台清单
+```
+
+场景标签 ID 用 `oneskill tags` 查询，填在 `defaults.tagIds` 里。发布范围由
+`defaults.publishScope` 决定：`hub` 发到广场并触发平台安全扫描，`workspace` 只在
+空间内可见。发布前脚本会对每个技能跑一次 `oneskill info`，让平台上已存在的技能走
+更新而不是新建（`--no-sync-ids` 可跳过探测）。发布完成后，所有已知 skillId 会被
+推进 `manifest.list` 指定的平台清单：清单不存在就创建，存在则幂等追加；
+`--no-sync-list` 跳过这一步，`--sync-list` 只跑这一步。
+
+内网 API 的偶发失败（连接重置、`5xx`）会自动重试；发布失败后先用 `oneskill info`
+探测一次，确认平台已有该技能就改走更新，避免重试造成重复创建。清单批量追加失败时，
+脚本会退化成逐个追加，并列出平台拒绝的 skillId。
 
 ## 技能总览
 
@@ -317,6 +357,8 @@ python3 skills/rs-handoff/scripts/manage_work_state.py --self-test
 需要增强 agent 能力时用 Superpower。需要更完整的项目工作区约定时用 Trellis。
 主要缺口是 spec-first 变更定义时用 OpenSpec。主要缺口是交接时，用 RelayStack：
 说清楚改了什么、为什么改、风险在哪、下一个 owner 怎么继续。
+
+这些工具检查的对象不同，不能互相替代。RelayStack 的 freshness check 只比较快照生成时和接手时的 Git 证据摘要，用来发现快照是否可能过时；它不验证快照文件的传输完整性，也不证明两个工作区的完整内容或交接状态完全一致。
 
 ## 接手成本指标
 

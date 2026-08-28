@@ -1,8 +1,9 @@
 ---
 name: rs-handoff
-description: Generate a personal RelayStack handoff snapshot from current workspace evidence.
-version: "0.1.3"
-updated: 2026-07-28
+description: Generate a personal RelayStack handoff snapshot from current workspace evidence. Use when another person or agent must take over and needs verifiable local evidence plus the active current-work-state.
+metadata:
+  version: "0.3.0"
+  updated: 2026-08-28
 ---
 
 # RS Handoff
@@ -41,17 +42,70 @@ A snapshot may still be generated without creating or updating live state. In
 that case it remains a read-only transfer artifact; report the snapshot path
 without claiming a live-state update.
 
-## Inputs
+## When to Use（触发条件 / 适用场景）
 
-- repository root
-- manual fields: task, goal, stage, owner, blockers, risks, next action, validation
-- live current-work-state file, if present
-- optional repeated `--context-doc` paths for related owner docs not yet listed
-  in the live state
-- optional agent records
-- optional `--personal-root` or explicit external `--output-dir` override
+| Scenario | Trigger | Behavior |
+|---|---|---|
+| Owner change | Another person or agent must take over the work in progress | Generate a snapshot from real workspace evidence and report its path. |
+| Live state needed | A single active work item needs `stage`, `owner`, `next_action`, and a context manifest recorded | Write or refresh `project/handoffs/current-work-state.md` next to the snapshot. |
+| Stage transition | The next owner is ready to claim or close the item | Check freshness first, then run the state manager `continue` or `finish`. |
+| Read-only checkpoint | Current evidence should be captured without touching live state | Produce the snapshot only and report that no live-state update was claimed. |
 
-## Workflow
+### Do Not Use When（不适用场景）
+
+| Scenario | Route |
+|---|---|
+| A fresh snapshot exists and its active state must be claimed | `rs-continue` |
+| The work item is complete and its live state must be closed | `rs-finish-work` |
+| A durable fact should become team documentation | the owner skill for that doc |
+| The repository has no `docs/context/` adoption contract yet | `rs-onboard` |
+
+## Inputs（参数说明）
+
+| Input | Required | Notes |
+|---|---|---|
+| repository root | required | The generator must run from the target repository root. |
+| manual fields: task, goal, stage, owner, next action, validation | required | Ask for any that cannot be inferred safely; never invent them. |
+| manual fields: blockers, risks | optional | Mark unknown rather than guessing. |
+| live `current-work-state` file | optional | When present, its `next_action`, `backlinks`, and `context_manifest` select the docs to read. |
+| `--context-doc` paths | optional | Repeatable, for related owner docs not yet listed in the live state. |
+| `--agent-record` paths | optional | Repeatable, one per available agent record. |
+| `--personal-root` / `--output-dir` | optional | Defaults to the current project root's ignored `/project/handoffs/`. |
+
+## Workflow（工作流程）
+
+```text
+┌────────────────────────────┐
+│ 1. Collect the manual      │
+│    handoff fields          │
+└──────────────┬─────────────┘
+               ▼
+┌────────────────────────────┐   no docs/context/ contract
+│ 2. Read docs/context/ and  ├──────────────► rs-onboard
+│    the live manifest       │
+└──────────────┬─────────────┘
+               ▼
+┌────────────────────────────┐   generator exits non-zero
+│ 3-4. Run the generator     ├──────────────► stop: no snapshot yet
+│      from the repo root    │
+└──────────────┬─────────────┘
+               ▼
+┌────────────────────────────┐   stale or work_id differs
+│ 5. Check freshness before  ├──────────────► regenerate the snapshot
+│    any state transition    │
+└──────────────┬─────────────┘
+               ▼
+┌────────────────────────────┐  next owner    ┌───────────────────────────┐
+│ 6-7. Verify the evidence   ├───────────────►│ continue ► rs-continue    │
+│      and context manifest  │                │ finish   ► rs-finish-work │
+└──────────────┬─────────────┘                └───────────────────────────┘
+               │ no takeover
+               ▼
+┌────────────────────────────┐
+│ 8. Report the snapshot     │
+│    path and any unknowns   │
+└────────────────────────────┘
+```
 
 1. Collect the manual handoff fields from the conversation.
 2. Read `docs/context/` first. When a live `current-work-state` exists, use its
@@ -64,6 +118,14 @@ without claiming a live-state update.
 7. Read the generated snapshot and verify concrete evidence, the context manifest, and next actions.
 8. Report the snapshot path and remaining unknowns in the form most useful to
    the next owner.
+
+The written artifacts are the only audit trail of a handoff: the snapshot under
+`<personal-root>/project/handoffs/` records the manual fields, its
+machine-readable quality block, and the `context_manifest` paths it was built
+from, while `current-work-state.md` records `evidence_fingerprint`, `backlinks`
+to the owner docs this round relied on, and each transition's `claimed_by` /
+`claimed_at` or `finished_by` / `finished_at`. Do not keep handoff history
+anywhere else.
 
 ## Command
 
@@ -118,6 +180,17 @@ state must stay active for consume to proceed.
 Communicate the snapshot path, evidence quality, current-state impact, and any
 unknowns in the form best suited to the transfer. Do not use a fixed response
 template.
+
+## Error Handling（错误处理）
+
+| Error class | Trigger | Handling |
+|---|---|---|
+| Plugin not located | The installed plugin directory cannot be located | Stop and report it. Never substitute a business-repository-relative path for the plugin script path. |
+| Generator failure | `generate_snapshot.py` exits non-zero | Report its message and the rejected output target; there is no snapshot to hand over until it succeeds. |
+| Refused output target | The target resolves inside the repository, or `/project/` is not ignored by Git | Fix the path or stop; never write a snapshot into team documentation. |
+| Refused state transition | `manage_work_state.py` refuses `continue`, `finish`, or `execute` because the snapshot is stale, the `work_id` differs, the state is finished, or the context manifest is empty | Report that verdict and regenerate the snapshot instead of hand-editing `current-work-state.md`. |
+| Missing manual field | A required manual field cannot be inferred safely | Ask for it or mark it unknown in the snapshot; do not invent evidence, validation, or conclusions. |
+| Missing agent record | An `--agent-record` path does not exist | Mark it unknown in the snapshot; do not invent agent conclusions. |
 
 ## Guardrails
 
