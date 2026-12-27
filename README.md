@@ -277,6 +277,7 @@ python3 scripts/install_skills.py --self-test
 python3 skills/rs-handoff/scripts/generate_snapshot.py --self-test
 python3 skills/rs-handoff/scripts/manage_work_state.py --self-test
 python3 scripts/publish_onetool.py --self-test
+python3 -m unittest discover -s tests -p "test_*.py"
 ```
 
 ## Publish to OneTool
@@ -367,11 +368,13 @@ wants a broader workspace convention. Use OpenSpec when the main gap is
 spec-first change definition. Use RelayStack when the main gap is handoff:
 what changed, why, what is risky, and how the next owner continues.
 
-These tools check different things and are not interchangeable. RelayStack's
-freshness check compares only the Git evidence summary captured at snapshot
-generation with the summary in the handoff workspace. It detects that a
-snapshot may be stale; it does not verify snapshot transfer integrity or prove
-that two workspaces, or their handoff states, are fully identical.
+[Local handoff commands and migration](docs/architecture/local-handoff.md)
+cover preview, claim, transfer, execution, recovery and closure. Standalone
+snapshots keep the original Git summary by default. Use `--v2` to check
+HEAD, index and local changes. The manager opts into v2 on `init` or
+`refresh`. A matching digest cannot establish
+the identity of the sender or authorize execution. Review any holds and
+the actual commands first. Existing snapshots remain readable.
 
 ## Continuation Cost
 

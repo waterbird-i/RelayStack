@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -13,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from snapshot_protocol import VERSION, holds, legacy_digest, seal, workspace
 from work_state_lib import (
     load_current_work_state,
     normalize_list,
@@ -68,13 +68,13 @@ def project_files(root: Path, names: tuple[str, ...]) -> str:
     for name in names:
         path = root / name
         if path.is_file() and path.name != ".gitkeep":
-            files.add(str(path.relative_to(root)))
+            files.add(path.relative_to(root).as_posix())
             continue
         if not path.is_dir():
             continue
         for child in path.rglob("*"):
             if child.is_file() and child.name != ".gitkeep":
-                files.add(str(child.relative_to(root)))
+                files.add(child.relative_to(root).as_posix())
     return "\n".join(sorted(files)) if files else MISSING
 
 
@@ -195,6 +195,8 @@ class Evidence:
     diff_names: str
     changed_files: str
     docs: str
+    fingerprint: str = MISSING
+    version: int = VERSION
 
 
 @dataclass
@@ -229,15 +231,26 @@ def present(value: object) -> bool:
     return True
 
 
-def collect_evidence(root: Path, doc_paths: tuple[str, ...] | None = None) -> Evidence:
+def collect_evidence(root: Path, doc_paths: tuple[str, ...] | None = None,
+                     *, version: int = VERSION) -> Evidence:
     status = run(["git", "status", "--short"], root)
     diff_names = run(["git", "diff", "--name-only"], root)
+    diff_stat = run(["git", "diff", "--stat"], root)
+    if version == 1:
+        branch = first_existing_branch(root)
+        fingerprint = legacy_digest(branch, status, diff_stat, diff_names)
+    else:
+        try:
+            branch, fingerprint = workspace(root)
+        except (OSError, ValueError):
+            branch, fingerprint = first_existing_branch(root), MISSING
     return Evidence(
         root=root,
-        branch=first_existing_branch(root),
+        branch=branch,
+        fingerprint=fingerprint, version=version,
         log=run(["git", "log", "--oneline", "-n", "5"], root),
         status=status,
-        diff_stat=run(["git", "diff", "--stat"], root),
+        diff_stat=diff_stat,
         diff_names=diff_names,
         changed_files=unique_lines(diff_names, extra=status_files(status)),
         docs=project_files(root, doc_paths or ("docs/context",)),
@@ -245,8 +258,7 @@ def collect_evidence(root: Path, doc_paths: tuple[str, ...] | None = None) -> Ev
 
 
 def evidence_fingerprint(evidence: Evidence) -> str:
-    payload = "\n".join([evidence.branch, evidence.status, evidence.diff_stat, evidence.diff_names])
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    return evidence.fingerprint
 
 
 def validate_agent_record_shape(data: dict[str, object], source_path: Path) -> list[str]:
@@ -416,10 +428,14 @@ def overlapping_scopes(records: list[AgentRecord]) -> list[str]:
     owners: dict[str, list[str]] = {}
     for record in records:
         for scope in record.write_scope:
-            owners.setdefault(scope, []).append(record.agent)
+            path = os.path.normcase(os.path.normpath(scope.replace("\\", "/")))
+            owners.setdefault(path.replace("\\", "/"), []).append(record.agent)
     conflicts: list[str] = []
     for scope, agents in sorted(owners.items()):
-        unique_agents = sorted(set(agents))
+        participants = set(agents)
+        for parent in Path(scope).parents:
+            participants.update(owners.get(parent.as_posix(), []))
+        unique_agents = sorted(participants)
         if len(unique_agents) > 1:
             conflicts.append(f"{scope}：{', '.join(unique_agents)}")
     return conflicts
@@ -567,9 +583,7 @@ def quality_report(
         "completed_work": present(args.completed),
         "changed_files": evidence.changed_files != MISSING,
         "why": present(args.why),
-        # 快照始终渲染 阻塞/风险 两行，默认值「未发现」本身就是合法的
-        # “无阻塞/无风险”答案，因此该问题总是由文档回答。
-        "risks_or_blockers": True,
+        "risks_or_blockers": args.blocker not in ("", NOT_PROVIDED) or args.risk != MISSING,
         "next_step": present(args.next_step),
         "validation": present(args.validation),
     }
@@ -597,15 +611,15 @@ def quality_report(
         (len(evidence_claims) - len(missing_claims)) / len(evidence_claims),
         (len(next_required) - len(missing_next)) / len(next_required),
     ]
+    fields = ("goal", "stage", "owner", "next_step")
+    if evidence.version == VERSION:
+        fields += ("next_input", "next_file", "blocker", "needs_confirmation", "validation",
+                   "done_when", "why", "risk", "risk_trigger", "risk_impact", "risk_mitigation",
+                   "completed", "unfinished")
     return {
-        "schema_version": 1,
+        "schema_version": evidence.version,
         "task": args.task,
-        "manual_fields": {
-            "goal": args.goal,
-            "stage": args.stage,
-            "owner": args.owner,
-            "next_step": args.next_step,
-        },
+        "manual_fields": {key: getattr(args, key) for key in fields},
         "score": round(sum(score_parts) / len(score_parts) * 100),
         "handoff_questions": {
             "total": len(handoff_questions),
@@ -623,35 +637,23 @@ def quality_report(
             "missing_required": missing_next,
             "missing_optional": optional_next_missing,
         },
-        "execution_contract": args.execution_contract or {},
+        "execution_contract": (args.execution_contract if args.execution_contract is not None
+                               else work_state.get("execution_contract", {})),
         "agent_record_schema": {
-            "schema": str(AGENT_RECORD_SCHEMA_PATH),
+            "schema": AGENT_RECORD_SCHEMA_PATH.as_posix(),
             "records": len(records),
             "warnings": [warning for record in records for warning in record.warnings],
         },
         "current_work_state": work_state,
         "context_manifest": work_state.get("context_manifest", {"docs": [], "code": [], "evidence": []}),
         "evidence_freshness": {
-            "status": "fresh_at_generation",
+            "status": "fresh_at_generation" if evidence.fingerprint != MISSING else "unavailable",
             "fingerprint": evidence_fingerprint(evidence),
-            "source": "git branch + git status --short + git diff --stat + git diff --name-only",
+            "source": ("git status v2, HEAD, index and dirty file contents" if evidence.version == VERSION
+                       else "git branch + git status --short + git diff --stat + git diff --name-only"),
             "check_command": "python3 scripts/check_snapshot_freshness.py <snapshot.md>",
         },
     }
-
-
-def quality_json(
-    args: argparse.Namespace,
-    evidence: Evidence,
-    records: list[AgentRecord],
-    work_state: dict[str, object],
-) -> str:
-    return json.dumps(
-        quality_report(args, evidence, records, work_state),
-        ensure_ascii=False,
-        indent=2,
-        sort_keys=True,
-    )
 
 
 def render(
@@ -660,9 +662,12 @@ def render(
     agent_records: list[AgentRecord],
     work_state: dict[str, object],
 ) -> str:
-    blocker = args.blocker or MISSING
+    quality = quality_report(args, evidence, agent_records, work_state)
+    blocker = args.blocker or NOT_PROVIDED
     if blocker != MISSING:
-        can_continue = "需要处理阻塞"
+        can_continue = "待核对阻塞" if blocker == NOT_PROVIDED else "需要处理阻塞"
+    elif args.needs_confirmation != MISSING:
+        can_continue = "需要确认" if args.needs_confirmation != NOT_PROVIDED else "待核对确认项"
     elif not work_state.get("present"):
         can_continue = "需要先建立 current-work-state"
     elif not work_state.get("context_manifest_present"):
@@ -671,19 +676,14 @@ def render(
         can_continue = "需要先刷新 current-work-state"
     elif work_state.get("lifecycle_state") == "finished" or work_state.get("status") == "finished":
         can_continue = "当前状态已关闭"
+    elif (work_state.get("status") in ("executing", "failed", "interrupted")
+          or work_state.get("issues") or (evidence.version == VERSION and holds(quality))):
+        can_continue = "需要核对当前工作状态"
     else:
         can_continue = "是"
     generated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    return f"""# Handoff Snapshot: {args.task}
-
-生成时间：{generated_at}
-
-## 0. 机器可读质量评分
-```json
-{quality_json(args, evidence, agent_records, work_state)}
-```
-
+    body = f"""
 ## 1. 当前目标
 - 本轮目标：{args.goal}
 - 当前阶段：{args.stage}
@@ -745,6 +745,15 @@ git log --oneline -n 5
 ## 12. Agent 并行边界
 {boundary_markdown(agent_records)}
 """
+    if evidence.version == VERSION:
+        quality["snapshot_digest"] = seal(quality, body)
+    title = " ".join(args.task.splitlines())
+    return (
+        f"# Handoff Snapshot: {title}\n\n生成时间：{generated_at}\n\n"
+        "## 0. 机器可读质量评分\n```json\n"
+        + json.dumps(quality, ensure_ascii=False, sort_keys=True)
+        + "\n```\n" + body
+    )
 
 
 def ensure_output_location(
@@ -755,6 +764,8 @@ def ensure_output_location(
     resolved = path.resolve()
     resolved_root = root.resolve()
     repo_personal_dir = (resolved_root / "project" / "handoffs").resolve()
+    if allow_repo_personal and repo_personal_dir != resolved_root / "project" / "handoffs":
+        raise ValueError("repo-local personal archive must not redirect through links")
     if allow_repo_personal and resolved == repo_personal_dir:
         ignored = subprocess.run(
             ["git", "check-ignore", "-q", "--", "project/handoffs"],
@@ -799,6 +810,8 @@ def validate_timestamp(value: str) -> str:
 
 
 def write_snapshot(args: argparse.Namespace, root: Path) -> Path:
+    if args.state and args.personal_root:
+        raise ValueError("--state and --personal-root cannot be combined")
     timestamp = validate_timestamp(
         args.timestamp or datetime.now().strftime("%Y%m%d-%H%M%S")
     )
@@ -812,9 +825,12 @@ def write_snapshot(args: argparse.Namespace, root: Path) -> Path:
     if output.exists() or output.is_symlink():
         raise ValueError(f"snapshot target already exists or is a symlink: {output}")
 
-    work_state = load_current_work_state(root)
+    state_path = output_dir / "current-work-state.md" if args.personal_root else args.state
+    work_state = load_current_work_state(root, state_path)
     selected_docs = selected_owner_docs(root, work_state, args.context_doc)
-    evidence = collect_evidence(root, selected_docs)
+    # The more expensive byte scan is opt-in until resource parity is established.
+    version = VERSION if args.v2 or work_state.data.get("evidence_version") == VERSION else 1
+    evidence = collect_evidence(root, selected_docs, version=version)
     work_state_summary = summarize_current_work_state(work_state, root, evidence_fingerprint(evidence))
     agent_records = collect_agent_records(args.agent_record, root)
     content = render(args, evidence, agent_records, work_state_summary)
@@ -827,6 +843,12 @@ def write_snapshot(args: argparse.Namespace, root: Path) -> Path:
         dir_flags |= os.O_NOFOLLOW
     if hasattr(os, "O_DIRECTORY"):
         dir_flags |= os.O_DIRECTORY
+
+    if os.name == "nt":
+        from windows_snapshot import write_exclusive
+
+        write_exclusive(output, content)
+        return output
 
     try:
         dir_fd = os.open(output_dir, dir_flags)
@@ -859,24 +881,26 @@ def write_snapshot(args: argparse.Namespace, root: Path) -> Path:
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Generate a RelayStack handoff snapshot.")
+    p.add_argument("--v2", action="store_true",
+                   help="include decision fields and hash dirty bytes, automatic after init or refresh")
     p.add_argument("--task", default="当前任务")
     p.add_argument("--goal", default=NOT_PROVIDED)
     p.add_argument("--stage", default=NOT_PROVIDED)
     p.add_argument("--owner", default=NOT_PROVIDED)
     p.add_argument("--why", default=NOT_PROVIDED)
     p.add_argument("--next-step", default=NOT_PROVIDED)
-    p.add_argument("--blocker", default=MISSING)
+    p.add_argument("--blocker", default=NOT_PROVIDED)
     p.add_argument("--risk", default=MISSING)
     p.add_argument("--risk-trigger", default=NOT_PROVIDED)
     p.add_argument("--risk-impact", default=NOT_PROVIDED)
     p.add_argument("--risk-mitigation", default=NOT_PROVIDED)
-    p.add_argument("--needs-confirmation", default=MISSING)
+    p.add_argument("--needs-confirmation", default=NOT_PROVIDED)
     p.add_argument("--validation", default=NOT_PROVIDED)
     p.add_argument("--done-when", default=NOT_PROVIDED)
     p.add_argument(
         "--execution-contract",
         type=json.loads,
-        default={},
+        default=None,
         help='机器执行契约 JSON，例如 {"actions":["..."],"validation":["..."]}',
     )
     p.add_argument("--next-input", action="append", default=[])
@@ -892,6 +916,7 @@ def parser() -> argparse.ArgumentParser:
         default=[],
         help="explicit related owner-doc path; may be repeated",
     )
+    p.add_argument("--state", type=Path, help="custom live state path, paired with manager --state")
     output_group = p.add_mutually_exclusive_group()
     output_group.add_argument(
         "--personal-root",
@@ -978,6 +1003,7 @@ Markdown record 可解析。
             {
                 "schema_version": 1,
                 "work_id": "snapshot-contract",
+                "evidence_version": VERSION,
                 "stage": "implement",
                 "owner": "current agent",
                 "next_action": "accept",
@@ -1004,6 +1030,8 @@ Markdown record 可解析。
             [
                 "--task",
                 "测试任务",
+                "--blocker", MISSING,
+                "--needs-confirmation", MISSING,
                 "--goal",
                 "生成交接快照",
                 "--stage",
@@ -1144,7 +1172,7 @@ def main() -> int:
     root = git_root(Path.cwd())
     try:
         output = write_snapshot(args, root)
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         argument_parser.error(str(exc))
     print(output)
     return 0

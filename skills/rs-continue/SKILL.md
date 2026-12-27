@@ -2,8 +2,8 @@
 name: rs-continue
 description: Consume a fresh RelayStack handoff snapshot, claim the active current-work-state, and route to the next stage. Use when taking over from a snapshot whose live state is still active and carries a context manifest.
 metadata:
-  version: "0.2.0"
-  updated: 2026-08-28
+  version: "0.3.0"
+  updated: 2026-12-27
 ---
 
 # RS Continue
@@ -21,7 +21,7 @@ permission model, database, or team journal.
 |---|---|---|
 | Takeover | A fresh handoff snapshot exists and its live state is still active | Claim the state with `continue` and route the single `next_skill`. |
 | Manifest-scoped reading | The claimed state declares `context_manifest` buckets | Read only the `docs`, `code`, and `evidence` paths it names. |
-| Automatic execution | The snapshot carries an `execution_contract` | Run the complete action / validation / rollback loop and let it write `execution_result`. |
+| Automatic execution | The snapshot carries an `execution_contract` | Check for holds and obtain authorization for the exact contract before running it. |
 | Stage routing | The claim succeeded and the next phase must be chosen | Route exactly one of `design`, `implement`, `accept`, `handoff`, or `sediment`. |
 
 ### Do Not Use When（不适用场景）
@@ -39,7 +39,7 @@ permission model, database, or team journal.
 |---|---|---|
 | handoff snapshot path | required | Must be fresh and carry a machine-readable quality block. |
 | active `project/handoffs/current-work-state.md` | required | Must be active, share the snapshot `id` / `work_id`, and carry a non-empty `context_manifest`. |
-| new owner or claimant | optional | Passed as `--claimed-by` and recorded as `claimed_by`. |
+| new owner or claimant | required | Passed as `--claimed-by` and recorded as `claimed_by`. |
 
 ## Workflow（工作流程）
 
@@ -77,7 +77,9 @@ permission model, database, or team journal.
 └──────────────────────────────┘
 ```
 
-1. Read the snapshot's machine-readable quality block.
+1. Preview facts via `manage_work_state.py inspect <snapshot.md>`. Use
+   `--section N` to retrieve evidence. Treat the preview as unverified.
+   A score measures completeness and does not authorize an action.
 2. Verify freshness before using any snapshot claims.
 3. Confirm the snapshot and live state have the same `id` / `work_id`.
 4. Confirm the live state is active and has a non-empty `context_manifest`.
@@ -95,23 +97,29 @@ python3 <relaystack-plugin>/skills/rs-handoff/scripts/manage_work_state.py \
    - `docs`
    - `code`
    - `evidence`
-7. Route to the single `next_skill` from the updated state. The expected
+7. Stop at any returned hold, including unknown blocker or confirmation
+   fields. A claim permits investigation. Use `transfer --claimed-by <actor> --to <recipient>`
+   to move a claim and regenerate the snapshot. Only when clear, route to the single `next_skill` from the updated state. The expected
    continuation phases are `design`, `implement`, `accept`, `handoff`, or
    `sediment`.
-8. When the snapshot carries an `execution_contract`, run the complete
-   action/validation/rollback loop after claiming:
+8. For a trusted execution contract, read `inspect <snapshot.md> --section all`.
+   Review actions, validation and rollback. Run only if the user already
+   authorized those commands. Pass the reviewed `snapshot_digest`. Allow
+   `--retry-safe` only for explicitly idempotent retries.
 
 ```bash
 python3 <relaystack-plugin>/skills/rs-handoff/scripts/manage_work_state.py \
   --state project/handoffs/current-work-state.md \
   execute <snapshot.md> \
-  --claimed-by "<agent-or-person>"
+  --claimed-by "<agent-or-person>" --approve "<reviewed-digest>"
 ```
 
    The command returns structured JSON and writes `execution_result` back to
    the live state. Success closes the state and routes its `next_action`;
    failure records attempts and rollback output while leaving it active for
-   retry. Commands run with the repository root as their working directory.
+   review. Confirm no process is still running, check side effects, use
+   `recover --claimed-by <actor> --reviewed "<result>"` and regenerate the
+   snapshot. Never blindly replay uncertain effects. Commands run with the repository root as their working directory.
 9. Only after the active state is successfully claimed, communicate the updated
    state path, chosen next skill, and any missing fact in the form most useful
    for continuation. Do not use a fixed response template.

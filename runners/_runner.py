@@ -140,15 +140,12 @@ def build_prompt(
         workdir,
         handoff_output_dir,
     )
-    task_handoff = read_text(task_dir / "handoff.md").strip()
     prompt = "\n\n".join(
         [
             "你是接手 agent。先读下面的 RelayStack handoff，再执行任务。",
             "不要重复探索 handoff 中已经明确给出的文件和事实。",
             "## RelayStack handoff",
             read_text(snapshot),
-            "## 任务补充",
-            task_handoff or "未提供",
             "## instruction.md",
             instruction,
             metrics_note,

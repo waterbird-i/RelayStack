@@ -2,7 +2,7 @@
 """Mechanically check every RelayStack skill against the OneTool 规范 items we set out to fix."""
 import pathlib, re, sys
 
-ROOT = pathlib.Path("/Users/liancong/Documents/RelayStack/skills")
+ROOT = pathlib.Path(__file__).resolve().parents[1] / "skills"
 BOX = set("┌┐└┘│─▼►├┤┬┴┼→")
 STANDARD = ("使用方法", "使用示例", "核心能力", "工作流程", "错误处理")
 

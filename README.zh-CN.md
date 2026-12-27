@@ -278,6 +278,7 @@ python3 scripts/install_skills.py --self-test
 python3 skills/rs-handoff/scripts/generate_snapshot.py --self-test
 python3 skills/rs-handoff/scripts/manage_work_state.py --self-test
 python3 scripts/publish_onetool.py --self-test
+python3 -m unittest discover -s tests -p "test_*.py"
 ```
 
 ## 发布到 OneTool
@@ -358,7 +359,17 @@ python3 scripts/publish_onetool.py --all --yes             # 真正发布，并�
 主要缺口是 spec-first 变更定义时用 OpenSpec。主要缺口是交接时，用 RelayStack：
 说清楚改了什么、为什么改、风险在哪、下一个 owner 怎么继续。
 
-这些工具检查的对象不同，不能互相替代。RelayStack 的 freshness check 只比较快照生成时和接手时的 Git 证据摘要，用来发现快照是否可能过时；它不验证快照文件的传输完整性，也不证明两个工作区的完整内容或交接状态完全一致。
+[本地交接命令和迁移说明](docs/architecture/local-handoff.md)包含预览、认领、
+移交、执行、恢复与关闭示例。独立快照默认保留原有的 Git 摘要。生成时可用 `--v2`
+检查 HEAD、暂存区和本地改动，管理器执行 `init` 或 `refresh` 后自动启用新版。
+摘要一致不能证明
+发送者身份，也不代表获准执行。旧快照仍可阅读。
+
+先用 `manage_work_state.py inspect <snapshot>` 查看关键事实与待处理事项。
+用 `--section 9` 读取下一步，用 `--section all` 核验完整正文。
+认领时提供 `--claimed-by`。未填写阻塞或确认事项时按未知处理，确认两项都没有时
+才显式传入 `--blocker 未发现 --needs-confirmation 未发现` 生成快照。
+手动关闭要用 `--verified` 记录真实验证结果。遇到冲突先核对当前持有人和版本。
 
 ## 接手成本指标
 

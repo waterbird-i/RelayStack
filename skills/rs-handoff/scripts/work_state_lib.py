@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import tempfile
+from contextlib import contextmanager
 import re
 from dataclasses import dataclass
 from datetime import datetime
@@ -36,6 +40,11 @@ class CurrentWorkState:
     warnings: list[str]
 
 
+def digest(value: object) -> str:
+    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
 def normalize_list(value: object) -> list[str]:
     if value is None or value == "":
         return []
@@ -66,7 +75,11 @@ def normalize_manifest(value: object) -> tuple[dict[str, list[str]], list[str]]:
     for bucket in manifest:
         if bucket not in value:
             continue
-        manifest[bucket] = normalize_list(value.get(bucket))
+        items = value[bucket]
+        if not isinstance(items, list) or not all(isinstance(x, str) and x.strip() for x in items):
+            warnings.append(f"context_manifest.{bucket} must be a list of non-empty strings")
+            continue
+        manifest[bucket] = normalize_list(items)
     extra_keys = sorted(key for key in value if key not in manifest)
     if extra_keys:
         warnings.append(f"context_manifest 包含未识别字段：{', '.join(extra_keys)}")
@@ -87,12 +100,11 @@ def normalize_execution_contract(value: object) -> tuple[dict[str, object], list
     if not isinstance(value, dict):
         return contract, ["execution_contract 应为对象"]
     warnings: list[str] = []
-    try:
-        retry = int(value.get("retry", 0) or 0)
-    except (TypeError, ValueError):
-        retry = 0
-        warnings.append("execution_contract.retry 必须是非负整数")
-    contract["retry"] = max(0, min(retry, 10))
+    retry = value.get("retry", 0)
+    if type(retry) is not int or not 0 <= retry <= 10:
+        warnings.append("execution_contract.retry must be an integer in 0..10")
+    else:
+        contract["retry"] = retry
     for bucket in ("actions", "validation", "rollback"):
         raw = value.get(bucket, [])
         if isinstance(raw, str):
@@ -100,18 +112,19 @@ def normalize_execution_contract(value: object) -> tuple[dict[str, object], list
         if not isinstance(raw, list):
             warnings.append(f"execution_contract.{bucket} 必须是命令数组")
             continue
-        commands = [str(item).strip() for item in raw if str(item).strip()]
+        if not all(isinstance(item, str) and item.strip() and "\x00" not in item for item in raw):
+            warnings.append(f"invalid execution_contract.{bucket} command")
+            continue
+        commands = [item.strip() for item in raw]
         contract[bucket] = commands
     version = value.get("version", EXECUTION_CONTRACT_VERSION)
-    try:
-        contract["version"] = int(version)
-    except (TypeError, ValueError):
-        warnings.append("execution_contract.version 无效，已使用当前版本")
+    if type(version) is not int or version != EXECUTION_CONTRACT_VERSION:
+        warnings.append("unsupported execution_contract.version")
     return contract, warnings
 
 
 def parse_json_block(text: str, heading: str) -> tuple[dict[str, object], list[str]]:
-    pattern = rf"(?s)^## {re.escape(heading)}\s*```json\s*(.*?)\s*```"
+    pattern = rf"(?s)^## {re.escape(heading)}\s*```json\s*(.*?)\s*^```[ \t]*$"
     match = re.search(pattern, text, re.MULTILINE)
     if not match:
         return {}, [f"缺少 `{heading}` JSON 块"]
@@ -124,36 +137,33 @@ def parse_json_block(text: str, heading: str) -> tuple[dict[str, object], list[s
     return data, []
 
 
-def canonical_phase(value: object) -> str:
+PHASE_KEYWORDS = {
+    "report": ("report", "repro", "报告"),
+    "analysis": ("analysis", "analyse", "analyze", "分析"),
+    "fix": ("fix", "修复"),
+    "roadmap": ("roadmap", "路线图"),
+    "design": ("design", "设计"),
+    "implement": ("implement", "实现", "开发"),
+    "accept": ("accept", "验收"),
+    "handoff": ("handoff", "交接", "transfer"),
+    "sediment": ("sediment", "沉淀", "learn", "knowledge", "知识"),
+}
+
+
+def phase_candidates(value: object) -> list[str]:
     text = str(value or "").strip().lower()
-    if not text or text in {MISSING.lower(), "not provided", "未提供"}:
-        return "unknown"
-    if any(token in text for token in ("report", "issue-report", "repro", "报告")):
-        return "report"
-    if any(token in text for token in ("analysis", "analyse", "analyze", "分析")):
-        return "analysis"
-    if any(token in text for token in ("fix", "修复")):
-        return "fix"
-    if any(token in text for token in ("roadmap", "路线图")):
-        return "roadmap"
-    if any(token in text for token in ("design", "设计")):
-        return "design"
-    if any(token in text for token in ("implement", "implementation", "实现", "开发")):
-        return "implement"
-    if any(token in text for token in ("accept", "验收")):
-        return "accept"
-    if any(token in text for token in ("handoff", "交接", "transfer")):
-        return "handoff"
-    if any(token in text for token in ("sediment", "沉淀", "learn", "knowledge", "知识")):
-        return "sediment"
-    return "unknown"
+    return [phase for phase, words in PHASE_KEYWORDS.items() if any(word in text for word in words)]
+
+
+def canonical_phase(value: object) -> str:
+    matches = phase_candidates(value)
+    return matches[0] if len(matches) == 1 else "unknown"
 
 
 def recommended_phase(next_action: object, stage: object | None = None) -> str:
-    phase = canonical_phase(next_action)
-    if phase == "unknown" and stage is not None:
-        phase = canonical_phase(stage)
-    return phase
+    if not phase_candidates(next_action):
+        return canonical_phase(stage)
+    return canonical_phase(next_action)
 
 
 def recommended_skill(next_action: object, stage: object | None = None) -> str:
@@ -173,6 +183,8 @@ def load_current_work_state(root: Path, path: Path | None = None) -> CurrentWork
     if not data:
         warnings.append(f"{state_path}: 缺少机器可读状态块")
     data.setdefault("schema_version", STATE_SCHEMA_VERSION)
+    if data["schema_version"] != STATE_SCHEMA_VERSION:
+        warnings.append("unsupported state version")
     if not data.get("work_id") and data.get("id"):
         data["work_id"] = data["id"]
     if not data.get("id") and data.get("work_id"):
@@ -236,7 +248,10 @@ def summarize_current_work_state(
         next_skill = PHASE_SKILL_MAP.get(next_phase, "rs-handoff")
 
     return {
-        "schema_version": int(data.get("schema_version", STATE_SCHEMA_VERSION) or STATE_SCHEMA_VERSION),
+        "schema_version": data.get("schema_version", STATE_SCHEMA_VERSION),
+        "revision": data.get("revision", 0),
+        "state_digest": digest(data),
+        "issues": state.warnings,
         "path": _relative_path(state.path, root),
         "present": state.present,
         "fresh": fresh,
@@ -341,10 +356,38 @@ def render_current_work_state(summary: dict[str, object]) -> str:
 """
 
 
+@contextmanager
+def state_lock(path: Path):
+    """A stable lock inode survives atomic replaces. The OS releases it on exit."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = path.with_name(path.name + ".lock")
+    if lock.is_symlink():
+        raise SystemExit("state lock cannot be a symlink")
+    with lock.open("a+b") as stream:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise SystemExit("state conflict: another transition is in progress") from exc
+        yield
+
+
 def write_current_work_state(path: Path, summary: dict[str, object]) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     content = render_current_work_state(summary)
-    temp_path = path.with_name(f"{path.name}.tmp")
-    temp_path.write_text(content, encoding="utf-8")
-    temp_path.replace(path)
-    return path
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, prefix=".relay-", delete=False,
+                                         mode="w", encoding="utf-8")
+    tmp = Path(stream.name)
+    try:
+        with stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)

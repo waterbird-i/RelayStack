@@ -60,11 +60,27 @@ def run_packet(packet: dict[str, object], packet_root: Path, tasks_root: Path, a
     initial = task_dir / "initial-repo"
     if not initial.is_dir():
         raise SystemExit(f"missing initial repo: {initial}")
-    workdir = Path(tempfile.mkdtemp(prefix=f"rs-cont-{task}-"))
+    prefix = f"rs-cont-{task}-"
+    if keep_workdir:
+        workdir = Path(tempfile.mkdtemp(prefix=prefix))
+        return run_in_workspace(packet, packet_root, task_dir, agent_cmd, output_dir, workdir, True)
+    with tempfile.TemporaryDirectory(prefix=prefix) as tmp:
+        return run_in_workspace(packet, packet_root, task_dir, agent_cmd, output_dir, Path(tmp), False)
+
+
+def run_in_workspace(packet: dict[str, object], packet_root: Path, task_dir: Path,
+                     agent_cmd: str, output_dir: Path, workdir: Path, keep_workdir: bool) -> dict[str, object]:
+    initial = task_dir / "initial-repo"
+    task = task_dir.name
     shutil.copytree(initial, workdir, dirs_exist_ok=True)
     prompt = workdir / "continuation-prompt.md"
     metrics = workdir / "continuation-metrics.json"
     write_prompt(packet, packet_root, prompt)
+    # Preserve the initial tree independently of the agent's staging choices.
+    run(["git", "init", "-q"], workdir).check_returncode()
+    run(["git", "add", "-A"], workdir).check_returncode()
+    tree = run(["git", "write-tree"], workdir)
+    tree.check_returncode()
     started = time.monotonic()
     env = os.environ.copy()
     env.update(
@@ -75,7 +91,14 @@ def run_packet(packet: dict[str, object], packet_root: Path, tasks_root: Path, a
         }
     )
     agent = run_shell(agent_cmd, workdir, env)
+    agent_seconds = time.monotonic() - started
+    staged = run(["git", "add", "-A"], workdir)
+    diff = run(["git", "diff", "--cached", tree.stdout.strip(), "--", ".",
+                ":(exclude)continuation-prompt.md", ":(exclude)continuation-metrics.json"], workdir)
+    diff_valid = staged.returncode == diff.returncode == 0
+    validation_start = time.monotonic()
     test = run(["bash", str(task_dir / "test.sh")], workdir, env)
+    validation_seconds = time.monotonic() - validation_start
     elapsed = round(time.monotonic() - started, 3)
     metrics_data: dict[str, object] = {}
     if metrics.exists():
@@ -90,13 +113,21 @@ def run_packet(packet: dict[str, object], packet_root: Path, tasks_root: Path, a
     artifact_dir.mkdir(parents=True, exist_ok=True)
     (artifact_dir / "agent-output.txt").write_text(agent.stdout, encoding="utf-8")
     (artifact_dir / "test-output.txt").write_text(test.stdout, encoding="utf-8")
-    (artifact_dir / "diff.patch").write_text(run(["git", "diff"], workdir).stdout, encoding="utf-8")
+    (artifact_dir / "diff.patch").write_text(diff.stdout if diff_valid else "", encoding="utf-8")
     shutil.copyfile(prompt, artifact_dir / "continuation-prompt.md")
     result = {
         "timestamp": datetime.now().isoformat(timespec="seconds"),
         "packet_id": packet_id,
         "task": task,
         "passed": test.returncode == 0,
+        "diff_valid": diff_valid,
+        "agent_seconds": round(agent_seconds, 3),
+        "validation_seconds": round(validation_seconds, 3),
+        "continuation_success": (
+            agent.returncode == test.returncode == 0 and diff_valid
+            and metrics_data.get("continued_from_snapshot") is True
+            and metrics_data.get("validation_passed") is True
+        ),
         "agent_returncode": agent.returncode,
         "test_returncode": test.returncode,
         "elapsed_seconds": elapsed,
@@ -107,8 +138,6 @@ def run_packet(packet: dict[str, object], packet_root: Path, tasks_root: Path, a
         "workdir": str(workdir) if keep_workdir else None,
     }
     (artifact_dir / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    if not keep_workdir:
-        shutil.rmtree(workdir)
     return result
 
 
@@ -136,10 +165,11 @@ def main() -> int:
     summary = {
         "packets": len(results),
         "passed": sum(1 for row in results if row["passed"]),
+        "continuation_success": sum(1 for row in results if row["continuation_success"]),
         "results": str(report),
     }
     print(json.dumps(summary, ensure_ascii=False, indent=2, sort_keys=True))
-    return 0 if results and all(row["passed"] for row in results) else 1
+    return 0 if results and all(row["continuation_success"] for row in results) else 1
 
 
 if __name__ == "__main__":

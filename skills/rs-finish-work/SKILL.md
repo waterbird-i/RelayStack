@@ -2,8 +2,8 @@
 name: rs-finish-work
 description: Close a RelayStack current work state after a fresh handoff snapshot and leave the next step as handoff or sediment. Use when the active work item is complete and its live state should be closed now.
 metadata:
-  version: "0.2.0"
-  updated: 2026-08-28
+  version: "0.3.0"
+  updated: 2026-12-27
 ---
 
 # RS Finish Work
@@ -39,7 +39,7 @@ create a task platform, or rewrite personal notes into team truth.
 |---|---|---|
 | fresh handoff snapshot path | required | Must still match the live state `id` / `work_id`; regenerate through `rs-handoff` if stale. |
 | active `project/handoffs/current-work-state.md` | required | Must be active and carry a non-empty `context_manifest`. |
-| closing owner or claimant | optional | Recorded as `finished_by` when known. |
+| closing claimant | required | Provide the current `--claimed-by` and the actual `--verified` result. |
 | next action | optional | Defaults to `sediment`. |
 
 ## Workflow（工作流程）
@@ -75,14 +75,17 @@ create a task platform, or rewrite personal notes into team truth.
 1. Verify the snapshot is fresh and still matches the live state `id` /
    `work_id`.
 2. Confirm the live state is active and carries a non-empty `context_manifest`.
-3. Close the state with:
+3. Confirm that the current claimant completed validation and no holds
+   remain. After reviewed edits refresh the live state and generate a new
+   snapshot. For a failed attempt review its effects and use `recover` before
+   a fresh handoff. Close manually with the real validation outcome.
 
 ```bash
 python3 <relaystack-plugin>/skills/rs-handoff/scripts/manage_work_state.py \
   --state project/handoffs/current-work-state.md \
   finish \
   <snapshot.md> \
-  --next-action sediment
+  --claimed-by "<actor>" --verified "<observed validation result>" --next-action sediment
 ```
 
 4. Record `finished_by` and `finished_at` in the live state.

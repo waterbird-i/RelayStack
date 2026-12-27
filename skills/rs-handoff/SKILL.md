@@ -2,8 +2,8 @@
 name: rs-handoff
 description: Generate a personal RelayStack handoff snapshot from current workspace evidence. Use when another person or agent must take over and needs verifiable local evidence plus the active current-work-state.
 metadata:
-  version: "0.3.0"
-  updated: 2026-08-28
+  version: "0.4.0"
+  updated: 2026-12-27
 ---
 
 # RS Handoff
@@ -47,7 +47,7 @@ without claiming a live-state update.
 | Scenario | Trigger | Behavior |
 |---|---|---|
 | Owner change | Another person or agent must take over the work in progress | Generate a snapshot from real workspace evidence and report its path. |
-| Live state needed | A single active work item needs `stage`, `owner`, `next_action`, and a context manifest recorded | Write or refresh `project/handoffs/current-work-state.md` next to the snapshot. |
+| Live state needed | A single active work item needs `stage`, `owner`, `next_action`, and a context manifest recorded | Use `init` or `refresh` in the state manager, then regenerate the snapshot. |
 | Stage transition | The next owner is ready to claim or close the item | Check freshness first, then run the state manager `continue` or `finish`. |
 | Read-only checkpoint | Current evidence should be captured without touching live state | Produce the snapshot only and report that no live-state update was claimed. |
 
@@ -129,6 +129,19 @@ anywhere else.
 
 ## Command
 
+A read-only snapshot needs no live state. Standalone generation retains
+the v1 Git summary unless you supply `--v2`. Initializing or refreshing an
+item enables v2 evidence and decision fields for it. For a new work item run
+`manage_work_state.py init --work-id <id> --stage <phase> --owner <actor> --next-action <phase> --manifest <JSON>`.
+Use a nonempty manifest with lists of docs, code or evidence. Keep required
+input files distinct from planned new output paths. Pass the same personal
+root to both commands. The holder should use `refresh --claimed-by <actor>`
+after reviewing local changes, then generate a fresh snapshot.
+Omitted blocker and confirmation fields mean unknown. Include both flags
+in the example below only after checking that neither is outstanding.
+Use `inspect <snapshot.md>` for a preview and `--section all` for details.
+
+
 插件安装后，请使用当前已安装 RelayStack 插件目录下的脚本；下面的
 `<relaystack-plugin>` 表示插件安装目录，不是当前业务仓库：
 
@@ -138,6 +151,7 @@ python3 <relaystack-plugin>/skills/rs-handoff/scripts/generate_snapshot.py \
   --goal "Generate one useful handoff snapshot" \
   --stage "MVP implementation" \
   --owner "current agent" \
+  --blocker 未发现 --needs-confirmation 未发现 \
   --next-step "Give the snapshot to the next owner" \
   --validation "Read the snapshot and answer the handoff questions"
 ```
@@ -146,13 +160,13 @@ python3 <relaystack-plugin>/skills/rs-handoff/scripts/generate_snapshot.py \
 python3 <relaystack-plugin>/skills/rs-handoff/scripts/manage_work_state.py \
   --state project/handoffs/current-work-state.md \
   continue \
-  <snapshot.md>
+  <snapshot.md> --claimed-by "<actor>"
 
 python3 <relaystack-plugin>/skills/rs-handoff/scripts/manage_work_state.py \
   --state project/handoffs/current-work-state.md \
   finish \
   <snapshot.md> \
-  --next-action sediment
+  --claimed-by "<actor>" --verified "<observed validation result>" --next-action sediment
 ```
 
 `--personal-root` writes to `<personal-root>/project/handoffs`. It may equal the
